@@ -85,6 +85,10 @@ backend/app
 
 `.env.example` 참고. 운영 배포(`APP_ENV=production`)에서는 `JWT_SECRET`을 바꾸지 않으면 서버가 시작되지 않는다.
 
+설문 결과 후속 질문에는 서버의 `OPENAI_API_KEY`가 필요하다. 모델은 `OPENAI_MODEL`로 지정하며 기본값은 `gpt-4.1-mini`다. 로컬에서는 `backend/.env.example`을 복사한 뒤 `uvicorn app.main:app --reload --env-file .env`로 실행한다. 배포에서는 서버 환경 변수에만 키를 넣는다. 로그인한 사용자의 질문과 설문 문항·선택 답변·가중치·점수, 현재 화면의 미완료 활동 요약이 OpenAI API로 전송되며, 호출에 따른 API 요금이 발생할 수 있다. 키가 없으면 후속 질문만 503 오류를 반환한다.
+설문 문항과 가중치는 `app/survey_data.json`, AI 응답 지침과 예시 질문은 `app/ai/SKILL.md`에서 읽는다. 후속 질문을 보낼 때 서버가 15개 선택값으로 점수를 다시 계산해 문항·가중치와 함께 OpenAI에 전달한다.
+활동 목록은 프런트엔드의 로컬 화면 데이터를 질문 시점에 전송한다. 서버 DB의 최신 정보나 실제 모집 여부를 확인한 자료로 취급하지 않는다. 전달 항목은 미완료 활동 최대 100개의 이름·유형·분야·상태·목표이며, 구성원 이름과 내부 대화는 보내지 않는다.
+
 ## 배포 (Vercel + Aiven)
 
 프론트엔드와 같은 Vercel 프로젝트에서 FastAPI가 서버리스 함수로 실행된다(루트 `vercel.json`의 `backend` 서비스, 진입점 `app.main:app`). `https://cert-is.vercel.app/api/…`와 `/docs`가 이 서버로 연결된다. DB는 Aiven 무료 MySQL이다.
