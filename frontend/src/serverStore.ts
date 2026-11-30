@@ -268,11 +268,17 @@ export async function submitForm(modal: ModalState, f: FormData, s: Session): Pr
       await api.deleteTag(targetId());
       return;
 
-    // 서버에 아직 없는 작업. 화면이 조용히 성공한 것처럼 보이지 않도록 분명히 알린다.
     case 'group-rename':
+      await api.renameTagGroup(targetId(), get('name'));
+      return;
+
     case 'tag-rename':
+      await api.renameTag(targetId(), get('name'));
+      return;
+
     case 'group-delete':
-      throw new Error('이름 변경과 그룹 삭제는 아직 서버에 연결되지 않았어요.');
+      await api.deleteTagGroup(targetId());
+      return;
 
     default:
       throw new Error(`아직 서버에 연결되지 않은 작업이에요: ${modal.kind}`);

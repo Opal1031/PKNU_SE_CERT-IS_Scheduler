@@ -17,7 +17,7 @@ Vercel 서버리스는 WebSocket 업그레이드를 지원하지 않아 배포 �
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect, status
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import DB, CurrentUser, ReadableRoom, WritableRoom, forbidden, load_room, load_workspace
@@ -32,7 +32,11 @@ from app.schemas.chat import (
     RoomUpdate,
     TagCreate,
     TagGroupCreate,
+    TagGroupOrder,
     TagGroupOut,
+    TagOrder,
+    TagOut,
+    TagRename,
 )
 from app.schemas.common import ErrorOut
 
@@ -293,10 +297,58 @@ async def chat_socket(websocket: WebSocket, room_id: int, db: DB, token: str = Q
 
 
 # --- 태그 ---------------------------------------------------------------
+# 권한: 조회는 활동 구성원·임원진, 변경은 활동 구성원(보관 활동은 조회 전용).
+# 순서는 position(0부터) 으로 저장하고 조회할 때 (position, id) 로 정렬한다.
+
+WRITE_DENIED = "활동 구성원만 변경 가능함. 보관 활동은 조회 전용임"
 
 
 def _tag_out(tag: Tag) -> dict:
     return {"id": tag.id, "group_id": tag.group_id, "name": tag.name, "position": tag.position}
+
+
+def _group_out(db: DB, group: TagGroup) -> TagGroupOut:
+    tags = db.scalars(select(Tag).where(Tag.group_id == group.id).order_by(Tag.position, Tag.id))
+    return TagGroupOut.model_validate(
+        {
+            "id": group.id,
+            "workspace_id": group.workspace_id,
+            "name": group.name,
+            "position": group.position,
+            "tags": [_tag_out(t) for t in tags],
+        }
+    )
+
+
+def _writable_group(db: DB, group_id: int, user: User) -> TagGroup:
+    """태그 그룹을 불러오면서 변경 권한까지 확인한다. 없으면 404, 권한이 없으면 403."""
+    group = db.get(TagGroup, group_id)
+    if group is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="태그 그룹을 찾을 수 없음")
+    if not perm.can_write_workspace(load_workspace(db, group.workspace_id), user):
+        raise forbidden(WRITE_DENIED)
+    return group
+
+
+def _writable_tag(db: DB, tag_id: int, user: User) -> tuple[Tag, TagGroup]:
+    tag = db.get(Tag, tag_id)
+    if tag is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="태그를 찾을 수 없음")
+    return tag, _writable_group(db, tag.group_id, user)
+
+
+def _next_position(db: DB, column, where) -> int:
+    """맨 뒤 순서. 비어 있으면 0."""
+    current = db.scalar(select(func.max(column)).where(where))
+    return 0 if current is None else current + 1
+
+
+def _apply_order(items: dict[int, TagGroup | Tag], ordered_ids: list[int], what: str) -> None:
+    """보낸 ID 목록 순서대로 position 을 0부터 다시 매긴다. 빠지거나 낯선 ID가 있으면 422."""
+    if len(ordered_ids) != len(set(ordered_ids)) or set(ordered_ids) != set(items):
+        raise HTTPException(422, detail=f"{what} 목록이 현재 {what}과 일치하지 않음. 새로고침 후 다시 시도")
+    for position, item_id in enumerate(ordered_ids):
+        items[item_id].position = position
 
 
 @router.get(
@@ -312,21 +364,7 @@ def list_tag_groups(workspace_id: int, db: DB, user: CurrentUser) -> list[TagGro
     groups = db.scalars(
         select(TagGroup).where(TagGroup.workspace_id == workspace_id).order_by(TagGroup.position, TagGroup.id)
     )
-    out = []
-    for group in groups:
-        tags = db.scalars(select(Tag).where(Tag.group_id == group.id).order_by(Tag.position, Tag.id))
-        out.append(
-            TagGroupOut.model_validate(
-                {
-                    "id": group.id,
-                    "workspace_id": group.workspace_id,
-                    "name": group.name,
-                    "position": group.position,
-                    "tags": [_tag_out(t) for t in tags],
-                }
-            )
-        )
-    return out
+    return [_group_out(db, group) for group in groups]
 
 
 @router.post(
@@ -337,18 +375,85 @@ def list_tag_groups(workspace_id: int, db: DB, user: CurrentUser) -> list[TagGro
     responses={status.HTTP_403_FORBIDDEN: {"model": ErrorOut}, status.HTTP_409_CONFLICT: {"model": ErrorOut}},
 )
 def create_tag_group(workspace_id: int, body: TagGroupCreate, db: DB, user: CurrentUser) -> TagGroupOut:
+    """position 을 비우면 맨 뒤에 붙는다."""
     ws = load_workspace(db, workspace_id)
     if not perm.can_write_workspace(ws, user):
-        raise forbidden("활동 구성원만 변경 가능함. 보관 활동은 조회 전용임")
+        raise forbidden(WRITE_DENIED)
     if db.scalar(select(TagGroup.id).where(TagGroup.workspace_id == ws.id, TagGroup.name == body.name)):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="같은 이름의 태그 그룹이 이미 있음")
-    group = TagGroup(workspace_id=ws.id, name=body.name, position=body.position)
+    position = body.position
+    if position is None:
+        position = _next_position(db, TagGroup.position, TagGroup.workspace_id == ws.id)
+    group = TagGroup(workspace_id=ws.id, name=body.name, position=position)
     db.add(group)
     db.commit()
     db.refresh(group)
-    return TagGroupOut.model_validate(
-        {"id": group.id, "workspace_id": group.workspace_id, "name": group.name, "position": group.position, "tags": []}
+    return _group_out(db, group)
+
+
+@router.patch(
+    "/api/tag-groups/{group_id}",
+    response_model=TagGroupOut,
+    summary="태그 그룹 이름 변경",
+    responses={
+        status.HTTP_403_FORBIDDEN: {"model": ErrorOut},
+        status.HTTP_404_NOT_FOUND: {"model": ErrorOut},
+        status.HTTP_409_CONFLICT: {"model": ErrorOut},
+    },
+)
+def rename_tag_group(group_id: int, body: TagRename, db: DB, user: CurrentUser) -> TagGroupOut:
+    """같은 활동 안에 같은 이름의 그룹이 있으면 409."""
+    group = _writable_group(db, group_id, user)
+    taken = db.scalar(
+        select(TagGroup.id).where(
+            TagGroup.workspace_id == group.workspace_id, TagGroup.name == body.name, TagGroup.id != group.id
+        )
     )
+    if taken:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="같은 이름의 태그 그룹이 이미 있음")
+    group.name = body.name
+    db.commit()
+    return _group_out(db, group)
+
+
+@router.delete(
+    "/api/tag-groups/{group_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="태그 그룹 삭제",
+    responses={status.HTTP_403_FORBIDDEN: {"model": ErrorOut}, status.HTTP_404_NOT_FOUND: {"model": ErrorOut}},
+)
+def delete_tag_group(group_id: int, db: DB, user: CurrentUser) -> None:
+    """그룹과 그 안의 태그를 지우고, 방에 붙어 있던 태그 연결도 함께 끊는다. 방과 대화는 그대로다.
+
+    외래 키 CASCADE 에만 기대지 않고 연결 → 태그 → 그룹 순서로 직접 지운다.
+    (DB 설정에 따라 SQLite 는 외래 키 검사가 꺼져 있을 수 있음)
+    """
+    group = _writable_group(db, group_id, user)
+    tag_ids = select(Tag.id).where(Tag.group_id == group.id)
+    db.execute(delete(chat_room_tags).where(chat_room_tags.c.tag_id.in_(tag_ids)))
+    db.execute(delete(Tag).where(Tag.group_id == group.id))
+    db.delete(group)
+    db.commit()
+
+
+@router.put(
+    "/api/workspaces/{workspace_id}/tag-groups/order",
+    response_model=list[TagGroupOut],
+    summary="태그 그룹 순서 변경",
+    responses={status.HTTP_403_FORBIDDEN: {"model": ErrorOut}, status.HTTP_404_NOT_FOUND: {"model": ErrorOut}},
+)
+def reorder_tag_groups(workspace_id: int, body: TagGroupOrder, db: DB, user: CurrentUser) -> list[TagGroupOut]:
+    """그 활동의 그룹 ID를 빠짐없이 원하는 순서대로 받아 한 번에 저장한다.
+
+    위/아래 버튼마다 요청을 나눠 보내면 중간에 실패했을 때 순서가 어긋나므로 전체 순서를 한 번에 받는다.
+    """
+    ws = load_workspace(db, workspace_id)
+    if not perm.can_write_workspace(ws, user):
+        raise forbidden(WRITE_DENIED)
+    groups = {g.id: g for g in db.scalars(select(TagGroup).where(TagGroup.workspace_id == ws.id))}
+    _apply_order(groups, body.group_ids, "태그 그룹")
+    db.commit()
+    return list_tag_groups(workspace_id, db, user)
 
 
 @router.post(
@@ -359,26 +464,51 @@ def create_tag_group(workspace_id: int, body: TagGroupCreate, db: DB, user: Curr
     responses={status.HTTP_403_FORBIDDEN: {"model": ErrorOut}, status.HTTP_409_CONFLICT: {"model": ErrorOut}},
 )
 def create_tag(group_id: int, body: TagCreate, db: DB, user: CurrentUser) -> TagGroupOut:
-    group = db.get(TagGroup, group_id)
-    if group is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="태그 그룹을 찾을 수 없음")
-    ws = load_workspace(db, group.workspace_id)
-    if not perm.can_write_workspace(ws, user):
-        raise forbidden("활동 구성원만 변경 가능함. 보관 활동은 조회 전용임")
+    """position 을 비우면 그룹의 맨 뒤에 붙는다."""
+    group = _writable_group(db, group_id, user)
     if db.scalar(select(Tag.id).where(Tag.group_id == group.id, Tag.name == body.name)):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="같은 이름의 태그가 이미 있음")
-    db.add(Tag(group_id=group.id, name=body.name, position=body.position))
+    position = body.position
+    if position is None:
+        position = _next_position(db, Tag.position, Tag.group_id == group.id)
+    db.add(Tag(group_id=group.id, name=body.name, position=position))
     db.commit()
-    tags = db.scalars(select(Tag).where(Tag.group_id == group.id).order_by(Tag.position, Tag.id))
-    return TagGroupOut.model_validate(
-        {
-            "id": group.id,
-            "workspace_id": group.workspace_id,
-            "name": group.name,
-            "position": group.position,
-            "tags": [_tag_out(t) for t in tags],
-        }
-    )
+    return _group_out(db, group)
+
+
+@router.patch(
+    "/api/tags/{tag_id}",
+    response_model=TagOut,
+    summary="태그 이름 변경",
+    responses={
+        status.HTTP_403_FORBIDDEN: {"model": ErrorOut},
+        status.HTTP_404_NOT_FOUND: {"model": ErrorOut},
+        status.HTTP_409_CONFLICT: {"model": ErrorOut},
+    },
+)
+def rename_tag(tag_id: int, body: TagRename, db: DB, user: CurrentUser) -> TagOut:
+    """같은 그룹 안에 같은 이름의 태그가 있으면 409."""
+    tag, group = _writable_tag(db, tag_id, user)
+    if db.scalar(select(Tag.id).where(Tag.group_id == group.id, Tag.name == body.name, Tag.id != tag.id)):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="같은 이름의 태그가 이미 있음")
+    tag.name = body.name
+    db.commit()
+    return TagOut.model_validate(_tag_out(tag))
+
+
+@router.put(
+    "/api/tag-groups/{group_id}/tags/order",
+    response_model=TagGroupOut,
+    summary="그룹 안 태그 순서 변경",
+    responses={status.HTTP_403_FORBIDDEN: {"model": ErrorOut}, status.HTTP_404_NOT_FOUND: {"model": ErrorOut}},
+)
+def reorder_tags(group_id: int, body: TagOrder, db: DB, user: CurrentUser) -> TagGroupOut:
+    """그 그룹의 태그 ID를 빠짐없이 원하는 순서대로 받아 한 번에 저장한다."""
+    group = _writable_group(db, group_id, user)
+    tags = {t.id: t for t in db.scalars(select(Tag).where(Tag.group_id == group.id))}
+    _apply_order(tags, body.tag_ids, "태그")
+    db.commit()
+    return _group_out(db, group)
 
 
 @router.delete(
@@ -388,12 +518,7 @@ def create_tag(group_id: int, body: TagCreate, db: DB, user: CurrentUser) -> Tag
     responses={status.HTTP_403_FORBIDDEN: {"model": ErrorOut}, status.HTTP_404_NOT_FOUND: {"model": ErrorOut}},
 )
 def delete_tag(tag_id: int, db: DB, user: CurrentUser) -> None:
-    tag = db.get(Tag, tag_id)
-    if tag is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="태그를 찾을 수 없음")
-    group = db.get(TagGroup, tag.group_id)
-    ws = load_workspace(db, group.workspace_id)
-    if not perm.can_write_workspace(ws, user):
-        raise forbidden("활동 구성원만 변경 가능함. 보관 활동은 조회 전용임")
+    tag, _group = _writable_tag(db, tag_id, user)
+    db.execute(delete(chat_room_tags).where(chat_room_tags.c.tag_id == tag.id))
     db.delete(tag)
     db.commit()

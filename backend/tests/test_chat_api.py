@@ -236,3 +236,93 @@ def test_polling_respects_limit_and_keeps_order(client, people, ws):
         send(client, rid, head, f"{i}")
     page = client.get(f"/api/rooms/{rid}/messages?after={last}&limit=3", headers=head).json()
     assert [m["body"] for m in page] == ["0", "1", "2"]
+
+
+# --- 태그 관리 (#33) ----------------------------------------------------
+
+
+def _group(client, ws_id, head, name, tags=()):
+    gid = client.post(f"/api/workspaces/{ws_id}/tag-groups", json={"name": name}, headers=head).json()["id"]
+    for tag in tags:
+        client.post(f"/api/tag-groups/{gid}/tags", json={"name": tag}, headers=head)
+    return gid
+
+
+def _names(client, ws_id, head):
+    groups = client.get(f"/api/workspaces/{ws_id}/tag-groups", headers=head).json()
+    return [(g["name"], [t["name"] for t in g["tags"]]) for g in groups]
+
+
+def test_rename_group_and_tag(client, people, ws):
+    head = login(client, "alice")
+    gid = _group(client, ws.id, head, "주차", ["1주차"])
+    _group(client, ws.id, head, "주제")
+    res = client.patch(f"/api/tag-groups/{gid}", json={"name": "회차"}, headers=head)
+    assert res.status_code == 200 and res.json()["name"] == "회차"
+    assert client.patch(f"/api/tag-groups/{gid}", json={"name": "주제"}, headers=head).status_code == 409
+    tag_id = res.json()["tags"][0]["id"]
+    renamed = client.patch(f"/api/tags/{tag_id}", json={"name": "1회차"}, headers=head)
+    assert renamed.status_code == 200 and renamed.json()["name"] == "1회차"
+    assert _names(client, ws.id, head) == [("회차", ["1회차"]), ("주제", [])]
+
+
+def test_duplicate_tag_rename_is_rejected(client, people, ws):
+    head = login(client, "alice")
+    gid = _group(client, ws.id, head, "주차", ["1주차", "2주차"])
+    tags = client.get(f"/api/workspaces/{ws.id}/tag-groups", headers=head).json()[0]["tags"]
+    assert client.patch(f"/api/tags/{tags[1]['id']}", json={"name": "1주차"}, headers=head).status_code == 409
+    # 자기 이름 그대로 저장하는 것은 허용
+    assert client.patch(f"/api/tags/{tags[0]['id']}", json={"name": "1주차"}, headers=head).status_code == 200
+    assert gid
+
+
+def test_delete_group_removes_tags_and_room_links_but_keeps_room(client, people, ws):
+    head = login(client, "alice")
+    gid = _group(client, ws.id, head, "주차", ["1주차"])
+    tag_id = client.get(f"/api/workspaces/{ws.id}/tag-groups", headers=head).json()[0]["tags"][0]["id"]
+    room = make_room(client, ws.id, head, tagIds=[tag_id]).json()
+    assert client.delete(f"/api/tag-groups/{gid}", headers=head).status_code == 204
+    assert client.get(f"/api/workspaces/{ws.id}/tag-groups", headers=head).json() == []
+    rooms = client.get(f"/api/workspaces/{ws.id}/rooms", headers=head).json()
+    assert [(r["id"], r["tagIds"]) for r in rooms if r["id"] == room["id"]] == [(room["id"], [])]
+    assert client.delete(f"/api/tag-groups/{gid}", headers=head).status_code == 404
+
+
+def test_reorder_groups_and_tags(client, people, ws):
+    head = login(client, "alice")
+    a = _group(client, ws.id, head, "A", ["a1", "a2", "a3"])
+    b = _group(client, ws.id, head, "B")
+    c = _group(client, ws.id, head, "C")
+    res = client.put(f"/api/workspaces/{ws.id}/tag-groups/order", json={"groupIds": [c, a, b]}, headers=head)
+    assert res.status_code == 200 and [g["name"] for g in res.json()] == ["C", "A", "B"]
+    tag_ids = [t["id"] for t in res.json()[1]["tags"]]
+    res = client.put(f"/api/tag-groups/{a}/tags/order", json={"tagIds": tag_ids[::-1]}, headers=head)
+    assert [t["name"] for t in res.json()["tags"]] == ["a3", "a2", "a1"]
+    # 순서를 바꾼 뒤 새로 만든 그룹·태그는 맨 뒤에 붙는다(중간에 끼지 않음).
+    _group(client, ws.id, head, "D")
+    client.post(f"/api/tag-groups/{a}/tags", json={"name": "a4"}, headers=head)
+    assert _names(client, ws.id, head) == [("C", []), ("A", ["a3", "a2", "a1", "a4"]), ("B", []), ("D", [])]
+
+
+@pytest.mark.parametrize("case", ["empty", "missing", "dup", "foreign"])
+def test_reorder_rejects_incomplete_or_foreign_ids(client, people, ws, db, case):
+    head = login(client, "alice")
+    a, b = _group(client, ws.id, head, "A"), _group(client, ws.id, head, "B")
+    other = make_workspace(db, "다른 활동", people["carol"], [people["carol"]])
+    foreign = _group(client, other.id, login(client, "carol"), "X")
+    body = {"empty": [], "missing": [a], "dup": [a, a, b], "foreign": [a, b, foreign]}[case]
+    res = client.put(f"/api/workspaces/{ws.id}/tag-groups/order", json={"groupIds": body}, headers=head)
+    assert res.status_code == 422
+
+
+def test_tag_management_requires_workspace_member(client, people, ws):
+    head = login(client, "alice")
+    gid = _group(client, ws.id, head, "주차", ["1주차"])
+    tag_id = client.get(f"/api/workspaces/{ws.id}/tag-groups", headers=head).json()[0]["tags"][0]["id"]
+    carol = login(client, "carol")
+    assert client.patch(f"/api/tag-groups/{gid}", json={"name": "x"}, headers=carol).status_code == 403
+    assert client.patch(f"/api/tags/{tag_id}", json={"name": "x"}, headers=carol).status_code == 403
+    assert client.delete(f"/api/tag-groups/{gid}", headers=carol).status_code == 403
+    order = f"/api/workspaces/{ws.id}/tag-groups/order"
+    assert client.put(order, json={"groupIds": [gid]}, headers=carol).status_code == 403
+    assert client.put(f"/api/tag-groups/{gid}/tags/order", json={"tagIds": [tag_id]}, headers=carol).status_code == 403

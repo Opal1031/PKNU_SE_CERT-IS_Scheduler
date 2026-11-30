@@ -230,9 +230,14 @@ POST /api/reservations
 | GET | `/api/rooms/{roomId}/messages?before=&after=&limit=` | 방 구성원 | 항상 오래된 것부터 |
 | POST | `/api/rooms/{roomId}/messages` | 방 구성원 | 전송 |
 | WS | `/ws/rooms/{roomId}?token=` | 방 구성원 | 실시간 송수신 |
-| GET/POST | `/api/workspaces/{id}/tag-groups` | 구성원 | 태그 그룹 |
-| POST | `/api/tag-groups/{groupId}/tags` | 구성원 | 태그 추가 |
-| DELETE | `/api/tags/{tagId}` | 구성원 | 태그 삭제 |
+| GET/POST | `/api/workspaces/{id}/tag-groups` | 구성원 | 태그 그룹 목록·추가(`{name}`, 맨 뒤에 붙음). 같은 이름 409 |
+| PATCH | `/api/tag-groups/{groupId}` | 구성원 | 그룹 이름 변경 `{name}`. 같은 이름 409 |
+| DELETE | `/api/tag-groups/{groupId}` | 구성원 | 그룹 삭제 → 204. 안의 태그와 방의 태그 연결도 함께 삭제(방·대화는 유지) |
+| PUT | `/api/workspaces/{id}/tag-groups/order` | 구성원 | 그룹 순서 `{groupIds}` — 그 활동의 그룹 ID 전부를 원하는 순서로. 빠지거나 낯선 ID는 422 |
+| POST | `/api/tag-groups/{groupId}/tags` | 구성원 | 태그 추가(`{name}`, 맨 뒤에 붙음). 같은 이름 409 |
+| PATCH | `/api/tags/{tagId}` | 구성원 | 태그 이름 변경 `{name}`. 같은 이름 409 |
+| PUT | `/api/tag-groups/{groupId}/tags/order` | 구성원 | 그룹 안 태그 순서 `{tagIds}` — 그 그룹의 태그 ID 전부를 원하는 순서로 |
+| DELETE | `/api/tags/{tagId}` | 구성원 | 태그 삭제 → 204. 방의 태그 연결도 함께 삭제 |
 
 **열람 범위** — 활동 구성원이라도 **초대되지 않은 방은 목록에도 안 나온다**. 임원진의 운영 조회 권한도 대화 내용까지는 넓히지 않아, 방 밖의 임원진은 403이다.
 

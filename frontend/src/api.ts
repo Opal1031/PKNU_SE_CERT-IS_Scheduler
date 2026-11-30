@@ -473,14 +473,30 @@ export interface ApiTagGroup {
 
 export const listTagGroups = (workspaceId: number) =>
   request<ApiTagGroup[]>(`/api/workspaces/${workspaceId}/tag-groups`);
-export const createTagGroup = (workspaceId: number, name: string, position = 0) =>
-  request<ApiTagGroup>(`/api/workspaces/${workspaceId}/tag-groups`, {
-    method: 'POST',
-    body: JSON.stringify({ name, position })
-  });
-export const createTag = (groupId: number, name: string, position = 0) =>
-  request<ApiTagGroup>(`/api/tag-groups/${groupId}/tags`, { method: 'POST', body: JSON.stringify({ name, position }) });
+// 새 그룹·태그는 position 을 보내지 않아 맨 뒤에 붙는다.
+export const createTagGroup = (workspaceId: number, name: string) =>
+  request<ApiTagGroup>(`/api/workspaces/${workspaceId}/tag-groups`, { method: 'POST', body: JSON.stringify({ name }) });
+export const createTag = (groupId: number, name: string) =>
+  request<ApiTagGroup>(`/api/tag-groups/${groupId}/tags`, { method: 'POST', body: JSON.stringify({ name }) });
 export const deleteTag = (tagId: number) => request<void>(`/api/tags/${tagId}`, { method: 'DELETE' });
+/** 이름이 같은 그룹·태그가 이미 있으면 409. */
+export const renameTagGroup = (groupId: number, name: string) =>
+  request<ApiTagGroup>(`/api/tag-groups/${groupId}`, { method: 'PATCH', body: JSON.stringify({ name }) });
+export const renameTag = (tagId: number, name: string) =>
+  request<{ id: number; groupId: number; name: string; position: number }>(`/api/tags/${tagId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ name })
+  });
+/** 그룹과 그 안의 태그를 지우고 방의 태그 연결도 끊는다. 방과 대화는 남는다. */
+export const deleteTagGroup = (groupId: number) => request<void>(`/api/tag-groups/${groupId}`, { method: 'DELETE' });
+/** 순서는 전체 ID 목록을 한 번에 보낸다. 빠지거나 낯선 ID가 있으면 422. */
+export const reorderTagGroups = (workspaceId: number, groupIds: number[]) =>
+  request<ApiTagGroup[]>(`/api/workspaces/${workspaceId}/tag-groups/order`, {
+    method: 'PUT',
+    body: JSON.stringify({ groupIds })
+  });
+export const reorderTags = (groupId: number, tagIds: number[]) =>
+  request<ApiTagGroup>(`/api/tag-groups/${groupId}/tags/order`, { method: 'PUT', body: JSON.stringify({ tagIds }) });
 
 /** 활동에 참여 중인(또는 지정 가능한) 사용자 목록. 구성원 선택 화면에서 쓴다. */
 export const listUsers = () => request<{ id: number; name: string }[]>('/api/users');
