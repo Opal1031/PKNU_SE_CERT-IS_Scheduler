@@ -101,3 +101,17 @@ backend/app
 - Vercel은 `pyproject.toml`의 `dependencies`로 패키지를 설치한다. `requirements.txt`를 바꾸면 이 목록도 같이 바꾼다(`tests/test_config.py`가 두 목록이 같은지 확인).
 - 미리보기(PR) 배포도 같은 DB를 사용한다.
 - Aiven 무료 플랜은 오래 쓰지 않으면 꺼질 수 있다. 이때 API가 500 오류를 내므로 Aiven 콘솔에서 서비스를 다시 켠다.
+
+### 점검용 활동 정리 (`scripts/cleanup_workspaces.py`)
+
+API에는 활동 삭제가 없고 보관만 있다. 점검·시연 준비 중에 만든 활동을 운영 DB에서 완전히 지울 때 쓴다. 기본은 **지울 내용을 보여 주기만** 하고, `--apply`를 붙여야 실제로 지운다.
+
+```bash
+cd backend
+python scripts/cleanup_workspaces.py --id 6 --id 7           # 지울 활동과 함께 지워질 행 수 확인
+python scripts/cleanup_workspaces.py --id 6 --id 7 --apply   # 한 트랜잭션으로 삭제
+```
+
+- 활동 ID를 직접 지정해야 하고, 이름이 `-삭제예정`으로 끝나는 활동만 지운다(다른 활동은 `--any-name` 필요).
+- 방·메시지·회의록·이력·태그·일정·예약(취소 포함)·구성원·참가 신청을 함께 지운다.
+- DB 주소는 `backend/.env`의 `DATABASE_URL`을 쓴다. 지우기 전에 Aiven 콘솔에서 백업을 받아 두는 것을 권장한다.
