@@ -1,8 +1,11 @@
 """동아리방 예약 조회·신청·변경·취소 테스트 (WBS 7.1)."""
 
+import datetime as dt
+
 import pytest
 from sqlalchemy import select
 
+from app.api.routes import reservations
 from app.models import ReservationSlot
 from tests.support import login, make_workspace
 
@@ -101,6 +104,52 @@ def test_rejected_booking_leaves_no_slots_behind(client, people, ws, other_ws, d
 )
 def test_invalid_time_is_rejected(client, people, ws, start, end):
     assert book(client, ws.id, login(client, "alice"), start=start, end=end).status_code == 422
+
+
+# --- 지난 시각 (#32) -----------------------------------------------------
+# conftest 가 지금을 2026-11-20 09:00(한국 시각)으로 고정한다.
+
+
+@pytest.mark.parametrize("date", ["2026-11-19", "2025-12-01"])
+def test_past_date_is_rejected(client, people, ws, date):
+    res = book(client, ws.id, login(client, "alice"), date=date)
+    assert res.status_code == 422
+    assert res.json()["detail"] == "지난 시각은 예약할 수 없음"
+
+
+def test_today_started_or_past_slot_is_rejected(client, people, ws, frozen_now, monkeypatch):
+    # 오늘 14:10 이면 14:00 칸은 이미 시작했으므로 막고, 14:30 칸부터 받는다(화면 기준과 같음).
+    monkeypatch.setattr(reservations, "seoul_now", lambda: frozen_now.replace(hour=14, minute=10))
+    head = login(client, "alice")
+    assert book(client, ws.id, head, date="2026-11-20", start=840, end=870).status_code == 422
+    assert book(client, ws.id, head, date="2026-11-20", start=870, end=900).status_code == 201
+
+
+def test_server_uses_korean_time_not_utc(client, people, ws, monkeypatch):
+    # 한국 시각 11-21 00:30 은 UTC 로는 아직 11-20 이다. 한국 기준으로 11-20 은 지난 날이어야 한다.
+    monkeypatch.setattr(reservations, "seoul_now", lambda: dt.datetime(2026, 11, 21, 0, 30, tzinfo=reservations.KST))
+    assert book(client, ws.id, login(client, "alice"), date="2026-11-20", start=1380, end=1410).status_code == 422
+
+
+def test_cannot_move_booking_into_the_past(client, people, ws):
+    head = login(client, "alice")
+    rid = book(client, ws.id, head).json()["id"]
+    res = client.patch(f"/api/reservations/{rid}", json={"date": "2026-11-19"}, headers=head)
+    assert res.status_code == 422
+
+
+def test_move_must_keep_opening_hours_and_30_minute_units(client, people, ws):
+    head = login(client, "alice")
+    rid = book(client, ws.id, head).json()["id"]
+    for change in ({"startMinute": 420}, {"startMinute": 615}, {"endMinute": 1470}):
+        assert client.patch(f"/api/reservations/{rid}", json=change, headers=head).status_code == 400, change
+
+
+def test_purpose_of_past_booking_can_still_be_edited(client, people, ws, frozen_now, monkeypatch):
+    head = login(client, "alice")
+    rid = book(client, ws.id, head).json()["id"]  # 2026-12-01
+    monkeypatch.setattr(reservations, "seoul_now", lambda: frozen_now.replace(month=12, day=5))
+    assert client.patch(f"/api/reservations/{rid}", json={"purpose": "기록 정리"}, headers=head).status_code == 200
 
 
 # --- 목적 가리기 --------------------------------------------------------

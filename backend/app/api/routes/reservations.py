@@ -18,11 +18,38 @@ from app.core import permissions as perm
 from app.models import Reservation, ReservationSlot, User, Workspace
 from app.models.schedule import SLOT_MINUTES
 from app.schemas.common import ErrorOut
-from app.schemas.reservation import ReservationCancel, ReservationCreate, ReservationOut, ReservationUpdate
+from app.schemas.reservation import (
+    ReservationCancel,
+    ReservationCreate,
+    ReservationOut,
+    ReservationUpdate,
+    check_range,
+)
 
 router = APIRouter(tags=["동아리방 예약"])
 
 TAKEN = "이미 예약된 시간이 포함되어 있음"
+PAST = "지난 시각은 예약할 수 없음"
+
+# 동아리방은 한국 시각으로 운영한다. 서버(Vercel)는 UTC로 돌기 때문에 기준 시각을 따로 둔다.
+# 한국은 서머타임이 없어 고정 오프셋으로 충분하고, tzdata 가 없는 실행 환경에서도 동작한다.
+KST = dt.timezone(dt.timedelta(hours=9), "KST")
+
+
+def seoul_now() -> dt.datetime:
+    """지금 한국 시각. 테스트에서 고정 시각으로 바꿔 끼운다(conftest)."""
+    return dt.datetime.now(KST)
+
+
+def _check_not_past(date: dt.date, start_minute: int) -> None:
+    """지난 날짜, 또는 오늘 이미 시작했거나 지난 시각이면 422.
+
+    화면은 지난 칸을 눌리지 않게 막지만, 요청 본문을 직접 바꿔 보내는 경우까지 서버에서 막는다.
+    기준은 화면과 같다: 오늘이면 시작 시각이 지금보다 뒤여야 한다.
+    """
+    now = seoul_now()
+    if date < now.date() or (date == now.date() and start_minute <= now.hour * 60 + now.minute):
+        raise HTTPException(422, detail=PAST)  # 입력 값 오류. 상수 이름이 Starlette 버전마다 달라 숫자로 쓴다
 
 
 def _slots(start_minute: int, end_minute: int) -> list[int]:
@@ -113,10 +140,11 @@ def list_reservations(
     },
 )
 def create_reservation(body: ReservationCreate, db: DB, user: CurrentUser) -> ReservationOut:
-    """활동 이름으로 동아리방을 예약한다. 시간이 겹치면 409."""
+    """활동 이름으로 동아리방을 예약한다. 시간이 겹치면 409, 지난 시각이면 422."""
     ws = load_workspace(db, body.workspace_id)
     if not perm.can_reserve_for(ws, user):
         raise forbidden("활동 구성원 또는 임원진만 예약할 수 있음")
+    _check_not_past(body.date, body.start_minute)
 
     reservation = Reservation(
         workspace_id=ws.id,
@@ -147,7 +175,11 @@ def create_reservation(body: ReservationCreate, db: DB, user: CurrentUser) -> Re
     },
 )
 def update_reservation(reservation_id: int, body: ReservationUpdate, db: DB, user: CurrentUser) -> ReservationOut:
-    """시간이나 목적을 바꾼다. 시간을 바꾸면 기존 슬롯을 놓고 새 시간을 다시 점유한다."""
+    """시간이나 목적을 바꾼다. 시간을 바꾸면 기존 슬롯을 놓고 새 시간을 다시 점유한다.
+
+    바뀐 시간도 신청과 같은 규칙(운영 시간·30분 단위·지난 시각 금지)을 지켜야 한다.
+    목적만 바꾸는 경우는 지난 예약이어도 허용한다.
+    """
     reservation, ws = _load(db, reservation_id)
     if not perm.can_edit_reservation(reservation.owner_id, ws, user):
         raise forbidden("예약자 본인, 활동 팀장, 임원진만 변경할 수 있음")
@@ -157,6 +189,14 @@ def update_reservation(reservation_id: int, body: ReservationUpdate, db: DB, use
     changes = body.model_dump(exclude_unset=True, exclude_none=True)
     moved = {"date", "start_minute", "end_minute"} & changes.keys()
     if moved:
+        date = changes.get("date", reservation.date)
+        start = changes.get("start_minute", reservation.start_minute)
+        end = changes.get("end_minute", reservation.end_minute)
+        try:
+            check_range(start, end)
+        except ValueError as error:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(error)) from None
+        _check_not_past(date, start)
         # 겹침 검사를 DB에 맡기기 위해, 기존 점유를 먼저 놓고 새 시간을 잡는다.
         _release(db, reservation)
         db.flush()
