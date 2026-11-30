@@ -114,6 +114,22 @@ OpenAI로 전송되는 자료: 대화형 설문의 질문·선택지·답과 추
 - 미리보기(PR) 배포도 같은 DB를 사용한다.
 - Aiven 무료 플랜은 오래 쓰지 않으면 꺼질 수 있다. 이때 API가 500 오류를 내므로 Aiven 콘솔에서 서비스를 다시 켠다.
 
+### DB 백업 (`scripts/backup_db.py`)
+
+Aiven 무료 MySQL은 자동 백업이 없고 **2026-12-21에 데이터와 함께 삭제**된다. 운영 DB 전체(테이블 구조 + 모든 행)를 SQL 파일 하나로 내려받는다. 읽기만 하며 `mysqldump` 없이 백엔드 Python 환경만 있으면 된다.
+
+```bash
+cd backend
+export DATABASE_URL='mysql://avnadmin:비밀번호@호스트:포트/certis?ssl-mode=REQUIRED'   # Aiven Service URI
+export DATABASE_SSL_CA="$(cat ~/Downloads/ca.pem)"                                    # Aiven CA certificate
+python scripts/backup_db.py          # backend/backups/certis-날짜-시각.sql 로 저장, 행 수 자동 확인
+unset DATABASE_URL DATABASE_SSL_CA
+```
+
+- 끝에 `확인 완료`가 나오면 파일의 행 수가 DB와 같다는 뜻이다.
+- 파일에 비밀번호 해시와 회원 정보가 들어 있다. `backups/`는 git에서 제외되어 있으니 다른 곳에 올리지 않는다.
+- 복원(빈 MySQL DB에): `mysql -h 호스트 -P 포트 -u 사용자 -p --ssl-ca=ca.pem DB이름 < backups/certis-….sql`. 파일 맨 앞에서 같은 이름의 테이블을 지우고 다시 만든다.
+
 ### 점검용 활동 정리 (`scripts/cleanup_workspaces.py`)
 
 API에는 활동 삭제가 없고 보관만 있다. 점검·시연 준비 중에 만든 활동을 운영 DB에서 완전히 지울 때 쓴다. 기본은 **지울 내용을 보여 주기만** 하고, `--apply`를 붙여야 실제로 지운다.
@@ -126,4 +142,4 @@ python scripts/cleanup_workspaces.py --id 6 --id 7 --apply   # 한 트랜잭션�
 
 - 활동 ID를 직접 지정해야 하고, 이름이 `-삭제예정`으로 끝나는 활동만 지운다(다른 활동은 `--any-name` 필요).
 - 방·메시지·회의록·이력·태그·일정·예약(취소 포함)·구성원·참가 신청을 함께 지운다.
-- DB 주소는 `backend/.env`의 `DATABASE_URL`을 쓴다. 지우기 전에 Aiven 콘솔에서 백업을 받아 두는 것을 권장한다.
+- DB 주소는 환경 변수 `DATABASE_URL`(없으면 `backend/.env`)을 쓴다. 지우기 전에 위의 백업을 받아 둔다.
