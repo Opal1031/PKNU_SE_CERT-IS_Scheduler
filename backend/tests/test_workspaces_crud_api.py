@@ -275,3 +275,65 @@ def test_archived_workspace_is_filtered_out_by_status(client, people, db):
     client.post(f"/api/workspaces/{ws.id}/archive", headers=head)
     names = [w["name"] for w in client.get("/api/workspaces?status=진행 중", headers=head).json()]
     assert names == ["살아있는 활동"]
+
+
+# --- 신청 확인·승인·거절·취소 ---------------------------------------------
+
+
+def _apply(client, ws_id, username):
+    return client.post(f"/api/workspaces/{ws_id}/applications", headers=login(client, username))
+
+
+def test_leader_and_officer_see_pending_applicants(client, people, db):
+    ws = make_workspace(db, "활동", people["alice"], [people["alice"]])
+    _apply(client, ws.id, "bob")
+    _apply(client, ws.id, "carol")
+    expected = [people["bob"].id, people["carol"].id]
+    for viewer in ("alice", "officer"):
+        res = client.get(f"/api/workspaces/{ws.id}", headers=login(client, viewer))
+        assert res.json()["applicantIds"] == expected, viewer
+
+
+def test_applicant_sees_only_own_pending_state_in_list(client, people, db):
+    ws = make_workspace(db, "활동", people["alice"], [people["alice"]])
+    _apply(client, ws.id, "bob")
+    _apply(client, ws.id, "carol")
+    listed = client.get("/api/workspaces?scope=all", headers=login(client, "bob")).json()
+    assert next(w for w in listed if w["id"] == ws.id)["applicantIds"] == [people["bob"].id]
+
+
+def test_adding_applicant_as_member_approves_application(client, people, db):
+    ws = make_workspace(db, "활동", people["alice"], [people["alice"]])
+    _apply(client, ws.id, "bob")
+    head = login(client, "alice")
+    body = {"memberIds": [people["alice"].id, people["bob"].id], "leaderId": people["alice"].id}
+    res = client.put(f"/api/workspaces/{ws.id}/members", json=body, headers=head)
+    assert res.status_code == 200
+    assert res.json()["applicantIds"] == []
+    application = db.scalar(select(WorkspaceApplication))
+    db.refresh(application)
+    assert (application.status, application.decided_by) == ("승인", people["alice"].id)
+
+
+def test_leader_can_reject_and_applicant_can_apply_again(client, people, db):
+    ws = make_workspace(db, "활동", people["alice"], [people["alice"]])
+    _apply(client, ws.id, "bob")
+    url = f"/api/workspaces/{ws.id}/applications/{people['bob'].id}/reject"
+    assert client.post(url, headers=login(client, "bob")).status_code == 403  # 팀장만
+    res = client.post(url, headers=login(client, "alice"))
+    assert res.status_code == 200 and res.json()["status"] == "거절"
+    assert client.post(url, headers=login(client, "alice")).status_code == 404  # 이미 처리됨
+    assert client.get(f"/api/workspaces/{ws.id}", headers=login(client, "alice")).json()["applicantIds"] == []
+    # 거절된 뒤 다시 신청하면 대기로 돌아간다(UNIQUE 제약 때문에 같은 행을 다시 쓴다).
+    again = _apply(client, ws.id, "bob")
+    assert again.status_code == 201 and again.json()["status"] == "대기"
+
+
+def test_applicant_can_cancel_pending_application(client, people, db):
+    ws = make_workspace(db, "활동", people["alice"], [people["alice"]])
+    head = login(client, "bob")
+    assert client.delete(f"/api/workspaces/{ws.id}/applications", headers=head).status_code == 404
+    _apply(client, ws.id, "bob")
+    assert client.delete(f"/api/workspaces/{ws.id}/applications", headers=head).status_code == 204
+    assert db.scalar(select(WorkspaceApplication)) is None
+    assert _apply(client, ws.id, "bob").status_code == 201

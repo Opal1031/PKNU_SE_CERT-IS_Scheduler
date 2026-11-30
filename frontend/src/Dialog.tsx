@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { ModalState, Workspace } from './model';
 import { submitForm } from './serverStore';
-import { updateRoom } from './api';
+import { cancelApplication, rejectApplication, updateRoom } from './api';
 import { toServerId } from './serverModel';
 import {
   bookingEditable,
@@ -193,6 +193,18 @@ export default function Dialog({
   useEffect(() => {
     if (searching) activitySearch.current?.focus();
   }, [searching]);
+
+  // 창을 닫지 않고 바로 서버에 반영하는 작은 작업(신청 거절·취소). 성공하면 자료를 다시 받는다.
+  async function act(task: () => Promise<unknown>, message: string) {
+    try {
+      setError('');
+      await task();
+      await reload();
+      notify(message);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
 
   // 폼 제출: 필터·정렬은 화면 설정에 저장하고, 나머지는 서버에 반영한 뒤 자료를 다시 받는다.
   // 실패하면 창 안에 오류를 표시한다.
@@ -499,11 +511,32 @@ export default function Dialog({
     case 'members':
       body = (
         <>
-          <p className="note-line">
-            {w?.applicantIds?.length
-              ? `참가 신청 대기: ${w.applicantIds.map(name).join(', ')} · 승인할 사람을 구성원으로 선택해주세요.`
-              : '참가 신청 대기 없음'}
-          </p>
+          {w?.applicantIds?.length ? (
+            <div className="note-line">
+              참가 신청 대기 · 승인할 사람은 아래 구성원 목록에서 선택한 뒤 적용해주세요.
+              <ul className="applicant-list">
+                {w.applicantIds.map(id => (
+                  <li key={id}>
+                    {name(id)}{' '}
+                    <button
+                      type="button"
+                      className="button quiet small"
+                      onClick={() =>
+                        void act(
+                          () => rejectApplication(toServerId(w.id), toServerId(id)),
+                          `${name(id)} 님의 신청을 거절했어요.`
+                        )
+                      }
+                    >
+                      거절
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="note-line">참가 신청 대기 없음</p>
+          )}
           <p className="note-line">
             팀장 한 명은 반드시 구성원으로 남아야 함. 제외된 구성원은 방·문서 접근권을 잃지만 기록은 보존됨
           </p>
@@ -956,20 +989,25 @@ export default function Dialog({
                     활동 열기
                   </a>
                 )}
-                {!member(w, s.userId) && (
-                  <button
-                    className="button primary"
-                    type="button"
-                    disabled={w.applicantIds?.includes(s.userId) || ['완료', '보관'].includes(w.status)}
-                    onClick={() => open({ kind: 'workspace-apply', workspaceId: w.id })}
-                  >
-                    {w.applicantIds?.includes(s.userId)
-                      ? '신청 대기'
-                      : ['완료', '보관'].includes(w.status)
-                        ? '신청 마감'
-                        : '참가 신청'}
-                  </button>
-                )}
+                {!member(w, s.userId) &&
+                  (w.applicantIds?.includes(s.userId) ? (
+                    <button
+                      className="button"
+                      type="button"
+                      onClick={() => void act(() => cancelApplication(toServerId(w.id)), '참가 신청을 취소했어요.')}
+                    >
+                      신청 취소
+                    </button>
+                  ) : (
+                    <button
+                      className="button primary"
+                      type="button"
+                      disabled={['완료', '보관'].includes(w.status)}
+                      onClick={() => open({ kind: 'workspace-apply', workspaceId: w.id })}
+                    >
+                      {['완료', '보관'].includes(w.status) ? '신청 마감' : '참가 신청'}
+                    </button>
+                  ))}
               </>
             )}
             {/* 활동 정보: 팀장은 구성원 관리, 팀원은 탈퇴 */}

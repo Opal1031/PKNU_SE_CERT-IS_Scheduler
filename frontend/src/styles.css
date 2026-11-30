@@ -2691,3 +2691,18 @@
   top: auto;
   bottom: anchor(top);
 }
+
+/* 구성원 관리 창의 참가 신청 대기 목록(이름 + 거절 버튼) */
+.applicant-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.applicant-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}

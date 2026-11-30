@@ -173,6 +173,8 @@ export interface ApiWorkspace {
   memberIds: number[];
   updatedAt: string;
   myRole: MyRole;
+  /** 대기 중인 참가 신청자. 팀장·임원진에게는 전체, 그 밖에는 본인이 신청했을 때만 본인 ID. */
+  applicantIds: number[];
 }
 
 /** 비로그인 화면에 공개하는 활동 정보. 구성원·기간 같은 내부 정보는 서버가 빼고 보낸다. */
@@ -246,6 +248,14 @@ export const applyToWorkspace = (id: number) =>
     `/api/workspaces/${id}/applications`,
     { method: 'POST' }
   );
+
+/** 내 참가 신청 취소(대기 중일 때만). */
+export const cancelApplication = (id: number) =>
+  request<void>(`/api/workspaces/${id}/applications`, { method: 'DELETE' });
+
+/** 참가 신청 거절(팀장). 승인은 updateMembers 로 신청자를 구성원에 넣으면 된다. */
+export const rejectApplication = (id: number, userId: number) =>
+  request<{ id: number; status: string }>(`/api/workspaces/${id}/applications/${userId}/reject`, { method: 'POST' });
 
 /** 활동 보관(팀장·임원진). 조회 전용이 된다. 되돌리려면 updateWorkspace 로 상태를 바꾼다. */
 export const archiveWorkspace = (id: number) =>
