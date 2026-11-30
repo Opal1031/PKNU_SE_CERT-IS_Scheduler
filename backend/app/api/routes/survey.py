@@ -132,9 +132,16 @@ class Turn(BaseModel):
         return self
 
 
+class Choice(BaseModel):
+    text: str = Field(min_length=1, max_length=100)
+    field: Literal["웹 보안", "리버싱", "시스템 보안", "디지털 포렌식", "암호학"]
+
+
 class Question(BaseModel):
+    """AI가 만든 질문. 선택지마다 어느 분야 성향을 드러내는지 함께 받는다(화면에는 글만 보낸다)."""
+
     text: str = Field(min_length=1, max_length=300)
-    choices: list[str] = Field(min_length=3, max_length=5)
+    choices: list[Choice] = Field(min_length=3, max_length=5)
 
 
 class FieldScore(BaseModel):
@@ -198,7 +205,18 @@ class SurveyChatRequest(BaseModel):
 
 _QUESTION_SCHEMA = {
     "type": "object",
-    "properties": {"text": {"type": "string"}, "choices": {"type": "array", "items": {"type": "string"}}},
+    "properties": {
+        "text": {"type": "string"},
+        "choices": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}, "field": {"type": "string", "enum": FIELDS}},
+                "required": ["text", "field"],
+                "additionalProperties": False,
+            },
+        },
+    },
     "required": ["text", "choices"],
     "additionalProperties": False,
 }
@@ -238,7 +256,8 @@ MODES: dict[str, tuple[dict[str, Any], str]] = {
     # 모드: (done·question·recommendation 의 스키마, 모델에게 주는 이번 할 일)
     "question": (
         {"done": {"type": "boolean", "enum": [False]}, "question": _QUESTION_SCHEMA, "recommendation": _NULL},
-        "아직 추천하지 말고 다음 질문 하나를 만드세요. done=false, recommendation=null.",
+        "아직 추천하지 말고 다음 질문 하나를 만드세요. 예·아니요로 답하는 질문은 안 됩니다. "
+        "done=false, recommendation=null.",
     ),
     "either": (
         {
@@ -262,15 +281,21 @@ def _mode(asked: int) -> str:
 
 
 def _clean_question(raw: Any, turns: list[Turn]) -> dict[str, Any]:
-    """질문을 검사하고 다듬는다. 선택지 중복과 '잘 모르겠다'(화면이 붙임)는 뺀다."""
+    """질문을 검사하고 다듬는다. 선택지 중복과 '잘 모르겠다'(화면이 붙임)는 뺀다.
+
+    선택지마다 가리키는 분야가 모두 달라야 한다. 그래야 답이 분야를 가른다
+    ("네 / 아니요 / 가끔" 같은 예·아니요 선택지는 여기서 걸러져 다시 받는다).
+    """
     question = Question.model_validate(raw)
     choices: list[str] = []
+    fields: list[str] = []
     for choice in question.choices:
-        choice = choice.strip()
-        if choice and choice != UNKNOWN and choice not in choices and len(choice) <= 100:
-            choices.append(choice)
+        text = choice.text.strip()
+        if text and text != UNKNOWN and text not in choices:
+            choices.append(text)
+            fields.append(choice.field)
     text = question.text.strip()
-    if len(choices) < 3 or not text or any(t.question == text for t in turns):
+    if len(choices) < 3 or len(set(fields)) != len(fields) or not text or any(t.question == text for t in turns):
         raise ValueError("질문이 올바르지 않음")
     return {"text": text, "choices": choices}
 

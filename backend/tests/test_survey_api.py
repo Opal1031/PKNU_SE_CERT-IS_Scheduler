@@ -138,8 +138,10 @@ def _turns(n):
             for i in range(n)]
 
 
-def _question(text="새 질문", choices=("하나", "둘", "셋")):
-    return {"done": False, "question": {"text": text, "choices": list(choices)}, "recommendation": None}
+def _question(text="새 질문", choices=("하나", "둘", "셋"), fields=None):
+    fields = fields or survey.FIELDS
+    return {"done": False, "recommendation": None, "question": {
+        "text": text, "choices": [{"text": c, "field": f} for c, f in zip(choices, fields, strict=False)]}}
 
 
 def _recommendation(**changes):
@@ -186,8 +188,9 @@ def test_next_question_flow(client, people, monkeypatch):
     assert client.post("/api/ai/survey/next", json=body, headers=headers).status_code == 503
     use_settings(monkeypatch, openai_api_key="test-key", openai_model="m")
     seen = []
-    # '잘 모르겠다'·중복·공백 선택지는 빠진다.
-    _fake(monkeypatch, _question(choices=(" 하나 ", "둘", "둘", "잘 모르겠다", "셋")), seen=seen)
+    # '잘 모르겠다'·중복·공백 선택지는 빠진다. 화면에는 분야 없이 글만 보낸다.
+    _fake(monkeypatch, _question(choices=(" 하나 ", "둘", "둘", "잘 모르겠다", "셋"),
+                                 fields=["웹 보안", "리버싱", "리버싱", "암호학", "시스템 보안"]), seen=seen)
     res = client.post("/api/ai/survey/next", json=body, headers=headers)
     assert res.status_code == 200
     assert res.json() == {"done": False, "question": {"text": "새 질문", "choices": ["하나", "둘", "셋"]},
@@ -198,6 +201,8 @@ def test_next_question_flow(client, people, monkeypatch):
     fmt = sent["text"]["format"]
     assert fmt["type"] == "json_schema" and fmt["strict"] is True and fmt["name"] == "survey_question"
     assert fmt["schema"]["properties"]["done"]["enum"] == [False]
+    choice_schema = fmt["schema"]["properties"]["question"]["properties"]["choices"]["items"]
+    assert choice_schema["properties"]["field"]["enum"] == survey.FIELDS
     context = json.loads(sent["input"][0]["content"])
     assert context["asked"] == 0 and context["activities"][1]["joined"] is True
     assert client.get("/api/ai/status", headers=headers).json()["used"] == 1
@@ -243,6 +248,9 @@ def test_next_retries_once_then_502(client, people, monkeypatch):
     for outputs in [
         (b"not json", _question()),  # 네트워크·형식 오류는 다시 시도하지 않고 바로 502
         (_question(choices=("하나", "둘")), _question(text="질문 0")),  # 선택지 부족, 앞 질문 반복
+        # 선택지가 같은 분야를 가리킴(예·아니요형), 분야 이름이 목록에 없음
+        (_question(choices=("네", "아니요", "가끔"), fields=["웹 보안"] * 3),
+         _question(fields=["웹 보안", "리버싱", "네트워크"])),
     ]:
         _fake(monkeypatch, *outputs)
         assert client.post("/api/ai/survey/next", json=body, headers=headers).status_code == 502
