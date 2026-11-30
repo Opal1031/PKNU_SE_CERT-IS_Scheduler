@@ -13,7 +13,7 @@ from app.models.schedule import CLOSE_MINUTE, OPEN_MINUTE, SLOT_MINUTES
 from app.schemas.common import CamelModel, UTCDateTime
 
 
-def _check_range(start: int, end: int) -> None:
+def check_range(start: int, end: int) -> None:
     """운영 시간(09:00~24:00) 안이고 30분 단위이며 시작 < 종료인지 확인한다."""
     if start >= end:
         raise ValueError("시작 시각이 종료 시각보다 빠를 수 없음")
@@ -34,7 +34,7 @@ class ReservationCreate(CamelModel):
 
     @model_validator(mode="after")
     def check(self) -> "ReservationCreate":
-        _check_range(self.start_minute, self.end_minute)
+        check_range(self.start_minute, self.end_minute)
         return self
 
 
