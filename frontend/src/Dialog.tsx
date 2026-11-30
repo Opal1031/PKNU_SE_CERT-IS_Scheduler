@@ -6,6 +6,7 @@ import type { ModalState, Workspace } from './model';
 import { submitForm } from './serverStore';
 import { cancelApplication, rejectApplication, updateRoom } from './api';
 import { toServerId } from './serverModel';
+import { reorderTagGroups, reorderTags } from './api';
 import {
   bookingEditable,
   bookingStarts,
@@ -243,11 +244,25 @@ export default function Dialog({
     }
   }
   /**
-   * 태그·그룹 순서 변경. 서버에 순서를 저장하는 API 가 아직 없어서, 화면에서만 바꾸면
-   * 새로고침할 때 되돌아간다. 사라질 변경을 보여 주는 대신 아직 안 된다고 알린다.
+   * 태그 그룹(tagId 가 없을 때) 또는 그룹 안 태그를 delta 만큼 옮긴다.
+   * 서버에는 바뀐 전체 순서를 한 번에 보내고, 저장되면 자료를 다시 받는다.
    */
-  function reorder(_groupId: string, tagId: string | undefined, _delta: number) {
-    setError(`${tagId ? '태그' : '그룹'} 순서 변경은 아직 서버에 연결되지 않았어요.`);
+  async function reorder(groupId: string, tagId: string | undefined, delta: number) {
+    const list = tagId ? groups.find(g => same(g.id, groupId))?.tags : groups;
+    if (!w || !list) return;
+    const ids = list.map(x => x.id),
+      i = ids.findIndex(x => same(x, tagId ?? groupId)),
+      j = i + delta;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    try {
+      setError('');
+      if (tagId) await reorderTags(toServerId(groupId), ids.map(toServerId));
+      else await reorderTagGroups(toServerId(w.id), ids.map(toServerId));
+      await reload();
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   // 모달 종류별 제목

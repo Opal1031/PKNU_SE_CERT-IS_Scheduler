@@ -53,12 +53,31 @@ class MessageOut(CamelModel):
 
 class TagGroupCreate(CamelModel):
     name: str = Field(min_length=1, max_length=50)
-    position: int = 0
+    # 비워 두면 맨 뒤에 붙는다. 순서를 바꾼 뒤 새로 만든 항목이 중간에 끼지 않게 하기 위함이다.
+    position: int | None = None
 
 
 class TagCreate(CamelModel):
     name: str = Field(min_length=1, max_length=50)
-    position: int = 0
+    position: int | None = None
+
+
+class TagRename(CamelModel):
+    """태그 그룹·태그 이름 변경."""
+
+    name: str = Field(min_length=1, max_length=50)
+
+
+class TagGroupOrder(CamelModel):
+    """활동의 태그 그룹 순서. 그 활동의 그룹 ID를 빠짐없이 원하는 순서대로 보낸다."""
+
+    group_ids: list[int]
+
+
+class TagOrder(CamelModel):
+    """그룹 안 태그 순서. 그 그룹의 태그 ID를 빠짐없이 원하는 순서대로 보낸다."""
+
+    tag_ids: list[int]
 
 
 class TagOut(CamelModel):
