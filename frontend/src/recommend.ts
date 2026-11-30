@@ -71,3 +71,77 @@ export function rankSurvey(answers: SurveyAnswer[]) {
     .sort((a, b) => b.score - a.score);
   return scores.map(field => ({ ...field, rank: scores.findIndex(other => other.score === field.score) + 1 }));
 }
+
+// ---------- 대화형 설문(AI가 답을 보고 다음 질문을 만든다) ----------
+
+/** 화면이 선택지 옆에 따로 붙이는 답. 판단에서 빠진다. */
+export const UNKNOWN_ANSWER = '잘 모르겠다';
+/** AI가 만든 질문 하나. */
+export interface SurveyQuestion {
+  text: string;
+  choices: string[];
+}
+/** 대화형 설문의 한 문답. */
+export interface SurveyTurn {
+  question: string;
+  choices: string[];
+  answer: string;
+}
+/** 대화형 설문 끝에 AI가 내는 추천. fields 는 서버가 점수 높은 순으로 정렬해 준다. */
+export interface SurveyRecommendation {
+  summary: string;
+  fields: { name: string; score: number; reason: string }[];
+  next_steps: string[];
+  activities: { name: string; reason: string }[];
+}
+/** 사용자별로 저장하는 대화형 설문 진행 상태. pending 이 있으면 답을 기다리는 중이다. */
+export interface AiDialogue {
+  turns: SurveyTurn[];
+  pending: SurveyQuestion | null;
+  recommendation: SurveyRecommendation | null;
+}
+export const emptyDialogue: AiDialogue = { turns: [], pending: null, recommendation: null };
+/** 대화형 설문 질문 수 상한(서버 MAX_QUESTIONS 와 같다). */
+export const maxDynamicQuestions = 8;
+
+const isText = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+const isTexts = (value: unknown, min: number, max: number, each: number): value is string[] =>
+  Array.isArray(value) && value.length >= min && value.length <= max && value.every(v => isText(v, each));
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+
+export const isSurveyQuestion = (value: unknown): value is SurveyQuestion =>
+  isObject(value) && isText(value.text, 300) && isTexts(value.choices, 2, 6, 100);
+export const isSurveyTurn = (value: unknown): value is SurveyTurn =>
+  isObject(value) &&
+  isText(value.question, 300) &&
+  isTexts(value.choices, 2, 6, 100) &&
+  isText(value.answer, 100) &&
+  (value.answer === UNKNOWN_ANSWER || (value.choices as string[]).includes(value.answer));
+export const isSurveyRecommendation = (value: unknown): value is SurveyRecommendation =>
+  isObject(value) &&
+  isText(value.summary, 600) &&
+  Array.isArray(value.fields) &&
+  value.fields.length === surveyFields.length &&
+  value.fields.every(
+    f =>
+      isObject(f) &&
+      surveyFields.some(field => field.name === f.name) &&
+      typeof f.score === 'number' &&
+      f.score >= 0 &&
+      f.score <= 100 &&
+      isText(f.reason, 400)
+  ) &&
+  isTexts(value.next_steps, 1, 4, 200) &&
+  Array.isArray(value.activities) &&
+  value.activities.every(a => isObject(a) && isText(a.name, 100) && isText(a.reason, 300));
+/** 저장된 대화형 설문 상태 검사. 질문을 기다리는 중과 추천을 받은 상태가 동시에 있을 수 없다. */
+export const isAiDialogue = (value: unknown): value is AiDialogue =>
+  isObject(value) &&
+  Array.isArray(value.turns) &&
+  value.turns.length <= maxDynamicQuestions &&
+  value.turns.every(isSurveyTurn) &&
+  (value.pending === null || isSurveyQuestion(value.pending)) &&
+  (value.recommendation === null || isSurveyRecommendation(value.recommendation)) &&
+  !(value.pending && value.recommendation);

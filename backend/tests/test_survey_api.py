@@ -217,6 +217,13 @@ def test_next_modes_and_recommendation(client, people, monkeypatch):
     assert [f["name"] for f in rec["fields"]] == ["웹 보안", "시스템 보안", "리버싱", "암호학", "디지털 포렌식"]
     # 이미 참여 중인 활동과 목록에 없는 활동은 빠진다.
     assert rec["activities"] == [{"name": "웹 해킹 스터디", "reason": "웹 보안 분야"}]
+    # 개수가 넘치면 거절하지 않고 자른다. 활동은 거른 뒤 3개까지.
+    many = [{"name": f"활동 {i}", "type": "study", "field": "웹 보안", "status": "계획", "goal": "g"} for i in range(5)]
+    _fake(monkeypatch, _recommendation(next_steps=[f"할 일 {i}" for i in range(6)],
+                                       activities=[{"name": f"활동 {i}", "reason": "r"} for i in range(5)]))
+    rec = client.post("/api/ai/survey/next", json={"turns": _turns(6), "activities": many},
+                      headers=headers).json()["recommendation"]
+    assert len(rec["next_steps"]) == 4 and [a["name"] for a in rec["activities"]] == ["활동 0", "활동 1", "활동 2"]
     # 8문항이면 추천만 받는다.
     _fake(monkeypatch, _recommendation(), seen=seen)
     res = client.post("/api/ai/survey/next", json={"turns": _turns(8), "activities": []}, headers=headers)

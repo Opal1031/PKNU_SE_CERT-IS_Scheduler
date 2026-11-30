@@ -151,8 +151,9 @@ class Pick(BaseModel):
 class Recommendation(BaseModel):
     summary: str = Field(min_length=1, max_length=600)
     fields: list[FieldScore] = Field(min_length=5, max_length=5)
-    next_steps: list[str] = Field(min_length=2, max_length=4)
-    activities: list[Pick] = Field(default_factory=list, max_length=3)
+    # 개수가 넘치면 거절하지 않고 앞에서부터 자른다(모델이 하나 더 내는 일이 흔하다).
+    next_steps: list[str] = Field(min_length=1, max_length=10)
+    activities: list[Pick] = Field(default_factory=list, max_length=20)
 
     @field_validator("fields")
     @classmethod
@@ -166,7 +167,7 @@ class Recommendation(BaseModel):
     def _steps(cls, steps: list[str]) -> list[str]:
         if any(not s.strip() or len(s) > 200 for s in steps):
             raise ValueError("다음 할 일이 올바르지 않음")
-        return steps
+        return steps[:4]
 
 
 class NextRequest(BaseModel):
@@ -282,7 +283,7 @@ def _clean_recommendation(raw: Any, activities: list[Activity]) -> dict[str, Any
     for pick in rec.activities:
         if pick.name in open_names and all(p.name != pick.name for p in picks):
             picks.append(pick)
-    rec.activities = picks
+    rec.activities = picks[:3]
     return rec.model_dump()
 
 

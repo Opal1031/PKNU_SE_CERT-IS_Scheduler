@@ -180,7 +180,7 @@ function inline(text: string): ReactNode[] {
       )
     );
 }
-/** 회의록 미리보기용 마크다운 렌더러. 제목(#~###), 코드 블록, 목록(- ), 굵게, 인라인 코드만 지원. */
+/** 회의록 미리보기용 마크다운 렌더러. 제목(#~###), 코드 블록, 목록(- 또는 * ), 굵게, 인라인 코드만 지원. */
 // ponytail: basic Markdown only; use a maintained parser when full Markdown becomes required.
 export function Markdown({ body }: { body: string }) {
   const result: ReactNode[] = [];
@@ -210,7 +210,7 @@ export function Markdown({ body }: { body: string }) {
           <h3 key={i}>{inline(heading[2])}</h3>
         )
       ) : line ? (
-        <p key={i}>{inline(line.startsWith('- ') ? `• ${line.slice(2)}` : line)}</p>
+        <p key={i}>{inline(/^[-*] /.test(line) ? `• ${line.slice(2)}` : line)}</p>
       ) : (
         <br key={i} />
       )

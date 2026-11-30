@@ -1,5 +1,7 @@
 // 백엔드 API 호출. 개발 서버는 로컬 백엔드(127.0.0.1:8000), 배포 빌드는 같은 주소의 /api 를 부른다.
 // 다른 주소를 쓰려면 frontend/.env.local 의 VITE_API_URL 로 바꾼다(.env.example 참고).
+import type { SurveyQuestion, SurveyRecommendation, SurveyTurn } from './recommend';
+
 export const API_URL = (import.meta.env?.VITE_API_URL ?? (import.meta.env?.DEV ? 'http://127.0.0.1:8000' : '')).replace(
   /\/+$/,
   ''
@@ -101,14 +103,44 @@ export async function login(username: string, password: string): Promise<ApiUser
 /** 현재 토큰의 계정 정보 조회. */
 export const fetchMe = () => request<ApiUser>('/api/auth/me');
 
-/** 설문 점수를 근거로 후속 질문에 답한다. */
+/** AI에게 보내는 활동 요약. joined 는 이미 참여 중인 활동(AI가 새로 추천하지 않음). */
+export interface AiActivity {
+  name: string;
+  type: 'project' | 'study';
+  field: string;
+  status: string;
+  goal: string;
+  joined: boolean;
+}
+/** AI 사용 가능 여부와 오늘 사용량. enabled 가 false 면 기본 15문항 설문을 쓴다. */
+export interface AiStatus {
+  enabled: boolean;
+  used: number;
+  limit: number;
+  minQuestions: number;
+  maxQuestions: number;
+}
+export const aiStatus = () => request<AiStatus>('/api/ai/status');
+/** 지금까지의 문답을 보내 다음 질문 또는 최종 추천을 받는다. */
+export const nextSurvey = (turns: SurveyTurn[], activities: AiActivity[]) =>
+  request<
+    | { done: false; question: SurveyQuestion; asked: number; max: number }
+    | { done: true; recommendation: SurveyRecommendation }
+  >('/api/ai/survey/next', { method: 'POST', body: JSON.stringify({ turns, activities }) });
+/** 후속 질문에 쓸 설문 결과. 기본 설문의 응답 또는 대화형 설문의 문답과 추천. */
+export type SurveyContext =
+  | { answers: (number | null)[] }
+  | { dialogue: SurveyTurn[]; recommendation: SurveyRecommendation };
+/** 설문 결과를 근거로 후속 질문에 답한다. */
 export const askSurvey = (
-  answers: (number | null)[],
+  context: SurveyContext,
   messages: { role: 'user' | 'assistant'; content: string }[],
-  activities: { name: string; type: 'project' | 'study'; field: string; status: string; goal: string }[]
-) => request<{ answer: string }>('/api/ai/survey/chat', {
-  method: 'POST', body: JSON.stringify({ answers, messages, activities })
-});
+  activities: AiActivity[]
+) =>
+  request<{ answer: string }>('/api/ai/survey/chat', {
+    method: 'POST',
+    body: JSON.stringify({ ...context, messages, activities })
+  });
 export const surveyExamples = () => request<{ questions: string[] }>('/api/ai/survey/examples');
 
 // 회원가입은 승인 대기 계정을 만든다. 임원진이 계정 관리에서 로그인을 허용해야 로그인할 수 있다.
