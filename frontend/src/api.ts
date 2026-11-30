@@ -101,6 +101,16 @@ export async function login(username: string, password: string): Promise<ApiUser
 /** 현재 토큰의 계정 정보 조회. */
 export const fetchMe = () => request<ApiUser>('/api/auth/me');
 
+/** 설문 점수를 근거로 후속 질문에 답한다. */
+export const askSurvey = (
+  answers: (number | null)[],
+  messages: { role: 'user' | 'assistant'; content: string }[],
+  activities: { name: string; type: 'project' | 'study'; field: string; status: string; goal: string }[]
+) => request<{ answer: string }>('/api/ai/survey/chat', {
+  method: 'POST', body: JSON.stringify({ answers, messages, activities })
+});
+export const surveyExamples = () => request<{ questions: string[] }>('/api/ai/survey/examples');
+
 // 회원가입은 승인 대기 계정을 만든다. 임원진이 계정 관리에서 로그인을 허용해야 로그인할 수 있다.
 export const signup = (account: { username: string; name: string; password: string }) =>
   request<ApiUser>('/api/auth/signup', { method: 'POST', body: JSON.stringify(account) });

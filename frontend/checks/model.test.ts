@@ -2,6 +2,7 @@
 // package.json의 test 스크립트(node --test)로 실행하며, localStorage는 아래 메모리 구현으로 대신한다.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { rankSurvey, surveyFields, surveyQuestions } from '../src/recommend.ts';
 import {
   applyForm,
@@ -73,6 +74,8 @@ beforeEach(() => {
 
 // AI 설문 점수 계산과 저장된 설정(설문 응답·캘린더 즐겨찾기) 읽기
 test('survey uses the documented weights, scores, unknown exclusions and shared ranks', () => {
+  const serverQuestions = JSON.parse(readFileSync(new URL('../../backend/app/survey_data.json', import.meta.url), 'utf8'));
+  assert.deepEqual(serverQuestions, surveyQuestions.map(({ text, weights }) => ({ text, weights: [...weights] })));
   assert.equal(surveyQuestions.length, 15);
   assert.deepEqual(
     surveyFields.map((_, i) => surveyQuestions.reduce((sum, q) => sum + q.weights[i], 0)),

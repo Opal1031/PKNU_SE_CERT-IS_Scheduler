@@ -85,6 +85,10 @@ backend/app
 
 `.env.example` 참고. 운영 배포(`APP_ENV=production`)에서는 `JWT_SECRET`을 바꾸지 않으면 서버가 시작되지 않는다.
 
+설문 결과 후속 질문에는 서버의 `OPENAI_API_KEY`가 필요하다. 모델은 `OPENAI_MODEL`(기본 `gpt-4o-mini`), 응답 대기 상한은 `OPENAI_TIMEOUT_SECONDS`(기본 20초)로 지정하며 모두 `app/core/config.py`의 `settings`에서 읽는다. 사용자 한 명이 하루(한국 시각 자정 기준)에 보낼 수 있는 질문 수는 `AI_DAILY_LIMIT`(기본 30)이고, 넘으면 429를 돌려준다. 답을 받은 호출만 `audit_logs`에 `AI 설문 질문`으로 남겨 센다. 로컬에서는 `backend/.env.example`을 복사한 뒤 `uvicorn app.main:app --reload --env-file .env`로 실행한다. 배포에서는 서버 환경 변수에만 키를 넣는다. 로그인한 사용자의 질문과 설문 문항·선택 답변·가중치·점수, 현재 화면의 미완료 활동 요약이 OpenAI API로 전송되며, 호출에 따른 API 요금이 발생할 수 있다. 키가 없으면 후속 질문만 503 오류를 반환한다.
+설문 문항과 가중치는 `app/survey_data.json`, AI 응답 지침과 예시 질문은 `app/ai/SKILL.md`에서 읽는다. 후속 질문을 보낼 때 서버가 15개 선택값으로 점수를 다시 계산해 문항·가중치와 함께 OpenAI에 전달한다.
+활동 목록은 프런트엔드의 로컬 화면 데이터를 질문 시점에 전송한다. 서버 DB의 최신 정보나 실제 모집 여부를 확인한 자료로 취급하지 않는다. 전달 항목은 미완료 활동 최대 100개의 이름·유형·분야·상태·목표이며, 구성원 이름과 내부 대화는 보내지 않는다.
+
 ## 배포 (Vercel + Aiven)
 
 프론트엔드와 같은 Vercel 프로젝트에서 FastAPI가 서버리스 함수로 실행된다(루트 `vercel.json`의 `backend` 서비스, 진입점 `app.main:app`). `https://cert-is.vercel.app/api/…`와 `/docs`가 이 서버로 연결된다. DB는 Aiven 무료 MySQL이다.
@@ -96,6 +100,8 @@ backend/app
 | `JWT_SECRET` | 32자 이상 무작위 값: `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
 | `APP_ENV` | `production` |
 | `SEED_PASSWORD` | (선택) 샘플 계정 비밀번호. 지정하지 않으면 `certis1234!` |
+| `OPENAI_API_KEY` | AI 설문 후속 질문용 OpenAI 키. 없으면 후속 질문만 503(나머지 기능은 그대로) |
+| `AI_DAILY_LIMIT` | (선택) 사용자별 하루 AI 질문 수. 기본 30 |
 
 - 배포 빌드는 DB에 접속하지 않는다. 테이블·샘플 계정은 서버 기동 시 `app.seed.ensure_initialized()`가 한 번 만들고, 실패하면(= DB가 꺼져 있으면) 조용히 건너뛴 뒤 다음 요청에서 다시 시도한다. Aiven 무료 플랜은 한동안 쓰지 않으면 꺼지므로, 다시 켜고 `/api/health`를 한 번 호출하면 복구된다.
 - Vercel은 `pyproject.toml`의 `dependencies`로 패키지를 설치한다. `requirements.txt`를 바꾸면 이 목록도 같이 바꾼다(`tests/test_config.py`가 두 목록이 같은지 확인).
