@@ -279,6 +279,21 @@ WebSocket 엔드포인트는 로컬 개발·Docker 배포용으로 남겨 둔다
 
 **참가 신청 승인 흐름** — 별도 승인 API는 두지 않는다. 팀장이 구성원 변경(`PUT .../members`)에서 신청자를 명단에 넣으면 그 신청이 `승인`으로 바뀐다. 거절은 `POST .../applications/{userId}/reject`, 신청자 본인의 취소는 `DELETE .../applications`.
 
+### AI 설문 (WBS 6.1~6.3)
+
+키가 없으면 AI 호출은 503이고, 화면은 기본 15문항 설문(점수 계산은 화면에서)으로 진행한다. 설문 문항 생성과 후속 질문을 합쳐 사용자별 하루 한도(`AI_DAILY_LIMIT`, 기본 60회, 한국 시각 자정 기준)를 넘으면 429, OpenAI 실패는 502. 답을 받은 호출만 `audit_logs`(`AI 설문 문항`, `AI 설문 질문`)에 남겨 센다. 대화는 서버에 저장하지 않는다(`store: false`).
+
+| 메서드 | 경로 | 권한 | 설명 |
+|---|---|---|---|
+| GET | `/api/ai/status` | 로그인 | `{enabled, used, limit, minQuestions: 5, maxQuestions: 8}` — 화면이 설문 방식을 고르는 데 쓴다 |
+| POST | `/api/ai/survey/next` | 로그인 | 대화형 설문. `{turns: [{question, choices, answer}], activities}` → 질문이면 `{done: false, question: {text, choices(3~5)}, asked, max}`, 끝나면 `{done: true, recommendation}` |
+| POST | `/api/ai/survey/chat` | 로그인 | 후속 질문. 설문 결과로 `{answers}`(기본 15문항) 또는 `{dialogue, recommendation}`(대화형) 중 하나와 `{messages, activities}` → `{answer}` |
+| GET | `/api/ai/survey/examples` | 로그인 | `SKILL.md`의 예시 질문 목록 |
+
+**대화형 설문 규칙** — 질문 방식과 추천 기준은 `backend/app/ai/QUESTION_SKILL.md`. 5문항 전에는 질문만, 5~7문항에서는 AI가 끝낼지 고르고, 8문항이면 추천만 받는다. 응답은 모드별 JSON 스키마(`text.format: json_schema`, strict)로 받고 서버가 다시 검사한다: 선택지 중복·`잘 모르겠다`는 빼고 3개 미만이거나 앞 질문을 반복하면 다시 받는다(1회). `recommendation`은 `{summary, fields: [{name, score 0~100, reason}] × 5(점수 순), next_steps(최대 4), activities: [{name, reason}](최대 3)}`이며, 활동은 보낸 목록에 있고 `joined: false`인 것만 남긴다.
+
+**활동 요약** — `activities`는 화면의 미완료 활동 최대 100개 `{name, type, field, status, goal, joined}`. 서버 DB로 검증하지 않은 자료로 다룬다.
+
 ### 시스템
 
 | 메서드 | 경로 | 설명 |
@@ -291,10 +306,7 @@ WebSocket 엔드포인트는 로컬 개발·Docker 배포용으로 남겨 둔다
 
 | WBS · 담당 | 메서드 | 경로 | 권한 | 비고 |
 |---|---|---|---|---|
-| 6.x · AI | POST | `/api/ai/survey/chat` | 로그인 | `{answers, messages, activities}` → `{answer}` (서버가 문항·가중치·점수 계산 후 현재 화면의 미완료 활동 요약과 함께 OpenAI Responses API 호출). 키 없음 503, 하루 한도(`AI_DAILY_LIMIT`, 기본 30회) 초과 429, OpenAI 실패 502 |
-| 6.x · AI | GET | `/api/ai/survey/examples` | 로그인 | `SKILL.md`의 예시 질문 목록 |
-| 6.x · AI | POST | `/api/ai/survey` | 로그인 | `{answers}` → `{scores, recommendation}` (미구현 계획) |
-| 6.x · AI | GET | `/api/ai/survey/latest` | 로그인 | 마지막 결과 복원 (미구현 계획) |
+| 6.x · AI | GET | `/api/ai/survey/latest` | 로그인 | 설문 결과를 서버에 저장해 다른 기기에서 복원 (계획 없음 — 지금은 브라우저에 사용자별로 저장) |
 
 ### 예약 중복 차단 방식(7.1)
 
