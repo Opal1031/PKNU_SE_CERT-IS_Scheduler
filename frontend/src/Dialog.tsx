@@ -883,13 +883,12 @@ export default function Dialog({
       body = (
         <>
           {m.rooms
-            .filter(r => same(r.workspaceId, w?.id))
+            .filter(r => same(r.workspaceId, w?.id) && !r.archived)
             .map(
               r =>
                 w && (
                   <a className="room-item" key={r.id} href={url(w, 'document', r.id)} onClick={close}>
                     {r.name}
-                    {r.archived && ' · 보관'}
                   </a>
                 )
             )}

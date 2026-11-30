@@ -51,11 +51,12 @@ export async function loadModel(): Promise<Model> {
   ]);
 
   // 활동별 방·태그 그룹. 참여한 활동만 받는다(남의 활동은 403 이라 요청할 이유가 없다).
+  // 보관된 방도 받는다: 채팅·회의록 목록에서는 빼고, 방 관리 창에서 복원할 수 있게 하려는 것이다.
   // 혹시 실패해도 화면 전체가 멈추지 않도록 빈 값으로 넘긴다.
   const details = await Promise.all(
     workspaces.filter(w => w.myRole !== 'viewer').map(async w => {
       const [rooms, tagGroups] = await Promise.all([
-        api.listRooms(w.id).catch(() => []),
+        api.listRooms(w.id, true).catch(() => []),
         api.listTagGroups(w.id).catch(() => [])
       ]);
       return { id: w.id, rooms, tagGroups };
