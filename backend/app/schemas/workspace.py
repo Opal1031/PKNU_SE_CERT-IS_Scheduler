@@ -33,6 +33,8 @@ class WorkspaceOut(PublicWorkspaceOut):
     member_ids: list[int]
     updated_at: UTCDateTime
     my_role: MyRole
+    # 대기 중인 참가 신청자. 팀장·임원진에게는 전체, 그 밖의 사람에게는 본인이 신청했을 때 본인만 보인다.
+    applicant_ids: list[int] = []
 
 
 class WorkspaceCreate(CamelModel):

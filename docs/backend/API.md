@@ -103,13 +103,15 @@ POST /api/auth/login
 |---|---|---|---|
 | GET | `/api/public/workspaces` | 누구나 | 진행 중 활동 소개 `{id, type, name, initial, field, status, goal}` |
 | GET | `/api/workspaces?scope=mine` | 로그인 | 내가 참여한 활동 |
-| GET | `/api/workspaces?scope=all` | 임원진 | 전체 활동(일반부원은 403) |
+| GET | `/api/workspaces?scope=all` | 로그인 | 전체 활동(참가 신청할 활동 찾기). 일반부원에게는 참여하지 않은 보관 활동을 뺀다 |
 | GET | `/api/workspaces/{id}` | 구성원·임원진 | 활동 상세 |
 | POST | `/api/workspaces` | 로그인 | 활동 등록 → 201. 생성자가 최초 팀장, 기본 채팅방 `일반` 함께 생성 |
 | PATCH | `/api/workspaces/{id}` | 팀장 | 보낸 항목만 수정. 시작일 > 종료일이면 400 |
 | PUT | `/api/workspaces/{id}/members` | 팀장 | `{memberIds, leaderId}` 구성원 교체·팀장 위임 |
 | POST | `/api/workspaces/{id}/leave` | 팀원 | 활동 나가기 → 204. 팀장은 먼저 위임해야 함(400) |
-| POST | `/api/workspaces/{id}/applications` | 미참여 | 참가 신청 → 201. 종료·보관 활동 400, 중복 신청 409 |
+| POST | `/api/workspaces/{id}/applications` | 미참여 | 참가 신청 → 201. 종료·보관 활동 400, 대기 중 신청이 있으면 409. 거절·승인 뒤 다시 신청하면 대기로 되돌림 |
+| DELETE | `/api/workspaces/{id}/applications` | 신청자 | 대기 중인 내 신청 취소 → 204. 없으면 404 |
+| POST | `/api/workspaces/{id}/applications/{userId}/reject` | 팀장 | 대기 중인 신청 거절 → `{status: "거절"}`. 없으면 404 |
 | POST | `/api/workspaces/{id}/archive` | 팀장·임원진 | 보관 → 조회 전용. 이미 보관됐으면 400 |
 
 **목록 필터** — 모두 선택이며 지정한 것끼리 AND로 묶인다.
@@ -120,7 +122,7 @@ GET /api/workspaces?scope=mine&type=study&field=암호학&status=보류&leaderId
 
 | 파라미터 | 값 | 설명 |
 |---|---|---|
-| `scope` | `mine`(기본) · `all` | `all`은 임원진 전용 |
+| `scope` | `mine`(기본) · `all` | `all`은 전체 활동. 일반부원에게는 참여하지 않은 보관 활동 제외 |
 | `type` | `project` · `study` | |
 | `field` | 보안 분야 | 정확히 일치 |
 | `status` | `계획` `진행 중` `보류` `완료` `보관` | 정확히 일치 |
@@ -257,11 +259,15 @@ WebSocket 엔드포인트는 로컬 개발·Docker 배포용으로 남겨 둔다
   "field": "웹 보안", "status": "진행 중", "goal": "동아리 운영을 하나의 공간으로",
   "startDate": null, "endDate": null, "leaderId": 2, "createdBy": 2,
   "memberIds": [2, 3, 4, 5], "updatedAt": "2026-10-20T06:00:00Z",
-  "myRole": "leader"
+  "myRole": "leader", "applicantIds": [6]
 }
 ```
 
-`myRole`: `leader`(팀장) / `member`(팀원) / `viewer`(참여하지 않은 임원진의 조회 전용). 프론트 `role()` 표시와 대응한다.
+`myRole`: `leader`(팀장) / `member`(팀원) / `viewer`(참여하지 않은 사람의 조회 전용). 프론트 `role()` 표시와 대응한다.
+
+`applicantIds`: 대기 중인 참가 신청자. 팀장·임원진에게는 전부, 그 밖의 사람에게는 본인이 신청했을 때만 `[본인 ID]`, 아니면 `[]`.
+
+**참가 신청 승인 흐름** — 별도 승인 API는 두지 않는다. 팀장이 구성원 변경(`PUT .../members`)에서 신청자를 명단에 넣으면 그 신청이 `승인`으로 바뀐다. 거절은 `POST .../applications/{userId}/reject`, 신청자 본인의 취소는 `DELETE .../applications`.
 
 ### 시스템
 

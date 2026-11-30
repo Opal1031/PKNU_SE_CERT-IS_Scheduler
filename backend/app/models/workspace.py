@@ -39,6 +39,12 @@ class Workspace(TimestampMixin, Base):
         cascade="all, delete-orphan",
         order_by="WorkspaceMember.joined_at, WorkspaceMember.user_id",
     )
+    # 참가 신청. 응답의 applicant_ids(대기 중인 신청자)를 만들 때 쓴다.
+    applications: Mapped[list["WorkspaceApplication"]] = relationship(
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="WorkspaceApplication.created_at, WorkspaceApplication.id",
+    )
 
     @property
     def member_ids(self) -> list[int]:
@@ -60,7 +66,7 @@ class WorkspaceMember(Base):
 
 
 class WorkspaceApplication(Base):
-    """미참여 활동 참가 신청. 같은 활동에 중복 신청할 수 없다."""
+    """미참여 활동 참가 신청. 사람마다 활동별로 한 행만 두고 상태(대기·승인·거절)를 바꿔 쓴다."""
 
     __tablename__ = "workspace_applications"
     __table_args__ = (UniqueConstraint("workspace_id", "user_id"),)

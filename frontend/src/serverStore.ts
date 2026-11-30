@@ -43,15 +43,17 @@ function windowRange(): { from: string; to: string } {
  */
 export async function loadModel(): Promise<Model> {
   const { from, to } = windowRange();
+  // 홈의 '전체 활동' 탭에서 참가 신청할 활동을 고를 수 있도록 전체 목록을 받는다.
   const [workspaces, reservations, calendar] = await Promise.all([
-    api.listWorkspaces({ scope: 'mine' }),
+    api.listWorkspaces({ scope: 'all' }),
     api.listReservations(from, to, true),
     api.fetchCalendar(from, to)
   ]);
 
-  // 활동별 방·태그 그룹. 참여하지 않은 활동(임원진 조회)에서는 403 이 날 수 있어 빈 값으로 넘긴다.
+  // 활동별 방·태그 그룹. 참여한 활동만 받는다(남의 활동은 403 이라 요청할 이유가 없다).
+  // 혹시 실패해도 화면 전체가 멈추지 않도록 빈 값으로 넘긴다.
   const details = await Promise.all(
-    workspaces.map(async w => {
+    workspaces.filter(w => w.myRole !== 'viewer').map(async w => {
       const [rooms, tagGroups] = await Promise.all([
         api.listRooms(w.id).catch(() => []),
         api.listTagGroups(w.id).catch(() => [])
@@ -78,7 +80,8 @@ export async function loadModel(): Promise<Model> {
   for (const w of model.workspaces) {
     w.members = w.memberIds.length;
     w.memberNames = w.memberIds.map(userName);
-    w.applicantIds = [];
+    // 참여하지 않은 활동도 화면이 tagGroups[활동ID] 를 바로 읽을 수 있게 빈 목록을 둔다.
+    model.tagGroups[w.id] = [];
   }
   for (const d of details) {
     model.tagGroups[d.id] = d.tagGroups.map(toTagGroup) as TagGroup[];

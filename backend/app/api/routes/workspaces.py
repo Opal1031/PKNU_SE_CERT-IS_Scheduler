@@ -1,4 +1,4 @@
-"""활동(프로젝트·스터디) 조회·등록·수정·구성원 관리·참가 신청 (WBS 5.1).
+"""활동(프로젝트·스터디) 조회·등록·수정·구성원 관리·참가 신청·승인·거절 (WBS 5.1).
 
 변경 API는 deps의 LeaderWorkspace(팀장) 의존성으로 권한을 검사한다.
 권한 규칙 자체는 app.core.permissions에 있고 여기서는 HTTP 상태 코드로만 옮긴다.
@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import DB, CurrentUser, LeaderWorkspace, ViewableWorkspace, forbidden, load_workspace
 from app.core import permissions as perm
+from app.db.base import utcnow
 from app.models import ChatRoom, ChatRoomMember, User, Workspace, WorkspaceApplication, WorkspaceMember
 from app.schemas.common import ErrorOut
 from app.schemas.workspace import (
@@ -30,6 +31,11 @@ router = APIRouter(tags=["활동"])
 def to_out(ws: Workspace, user: User) -> WorkspaceOut:
     """활동을 응답 형식으로 바꾸면서 요청한 사용자의 관계(my_role: 팀장/팀원/viewer)를 붙인다."""
     my_role = "leader" if perm.is_leader(ws, user) else "member" if perm.is_member(ws, user) else "viewer"
+    # 대기 중인 신청자는 승인할 팀장과 운영을 보는 임원진에게만 전부 보여 준다.
+    # 그 밖의 사람에게는 본인 신청 여부만 알려 화면이 '신청 대기'를 표시할 수 있게 한다.
+    pending = [a.user_id for a in ws.applications if a.status == "대기"]
+    if not (perm.is_leader(ws, user) or perm.is_officer(user)):
+        pending = [user.id] if user.id in pending else []
     return WorkspaceOut.model_validate(
         {
             "id": ws.id,
@@ -46,6 +52,7 @@ def to_out(ws: Workspace, user: User) -> WorkspaceOut:
             "member_ids": ws.member_ids,
             "updated_at": ws.updated_at,
             "my_role": my_role,
+            "applicant_ids": pending,
         }
     )
 
@@ -66,7 +73,7 @@ def list_workspaces(
     db: DB,
     user: CurrentUser,
     scope: Annotated[
-        Literal["mine", "all"], Query(description="mine=내가 참여한 활동, all=전체 활동(임원진 전용)")
+        Literal["mine", "all"], Query(description="mine=내가 참여한 활동, all=전체 활동(참가 신청할 활동 찾기)")
     ] = "mine",
     type: Annotated[Literal["project", "study"] | None, Query(description="프로젝트/스터디")] = None,
     field: Annotated[str | None, Query(description="보안 분야")] = None,
@@ -75,18 +82,21 @@ def list_workspaces(
     q: Annotated[str | None, Query(description="이름·목표 검색어")] = None,
     order: Annotated[Literal["id", "name", "updated"], Query(description="정렬 기준")] = "id",
 ) -> list[WorkspaceOut]:
-    """기본은 내가 참여한 활동만, scope=all이면 전체 활동을 돌려준다(임원진 전용, 일반부원은 403).
+    """기본은 내가 참여한 활동만, scope=all이면 전체 활동을 돌려준다.
+
+    scope=all은 홈의 '전체 활동' 탭에서 참가 신청할 활동을 찾는 데 쓴다. 임원진은 모두 보고,
+    일반부원에게는 참여하지 않은 보관 활동(지난 기록)을 빼고 보여 준다. 활동 상세·팀 캘린더·방은
+    여전히 구성원과 임원진만 열 수 있다.
 
     필터는 모두 선택이며 지정한 것끼리 AND로 묶인다. q는 이름과 목표에서 부분 일치로 찾는다.
     """
-    query = select(Workspace).options(selectinload(Workspace.memberships))
+    query = select(Workspace).options(selectinload(Workspace.memberships), selectinload(Workspace.applications))
+    mine = select(WorkspaceMember.workspace_id).where(WorkspaceMember.user_id == user.id)
     if scope == "all":
         if not perm.is_officer(user):
-            raise forbidden("전체 활동 운영 조회는 임원진만 가능함")
+            query = query.where(or_(Workspace.status != perm.ARCHIVED, Workspace.id.in_(mine)))
     else:
-        query = query.where(
-            Workspace.id.in_(select(WorkspaceMember.workspace_id).where(WorkspaceMember.user_id == user.id))
-        )
+        query = query.where(Workspace.id.in_(mine))
     if type is not None:
         query = query.where(Workspace.type == type)
     if field:
@@ -213,6 +223,11 @@ def update_members(body: MembersUpdate, ws: LeaderWorkspace, db: DB, user: Curre
     ws.memberships = [existing.get(uid) or WorkspaceMember(user_id=uid) for uid in member_ids]
     ws.leader_id = body.leader_id
 
+    # 명단에 새로 들어온 신청자는 승인으로 기록한다. 화면에서는 신청자를 구성원으로 체크하는 것이 승인이다.
+    for application in ws.applications:
+        if application.status == "대기" and application.user_id in member_ids:
+            application.status, application.decided_at, application.decided_by = "승인", utcnow(), user.id
+
     if removed:
         room_ids = select(ChatRoom.id).where(ChatRoom.workspace_id == ws.id)
         db.query(ChatRoomMember).filter(
@@ -260,12 +275,25 @@ def leave_workspace(workspace_id: int, db: DB, user: CurrentUser) -> None:
     },
 )
 def apply_workspace(workspace_id: int, db: DB, user: CurrentUser) -> WorkspaceApplication:
-    """참가를 신청한다. 이미 구성원이거나 종료·보관된 활동이면 400, 중복 신청이면 409."""
+    """참가를 신청한다. 이미 구성원이거나 종료·보관된 활동이면 400, 대기 중인 신청이 있으면 409.
+
+    거절됐거나, 승인 뒤 활동을 나간 사람이 다시 신청하면 기존 행을 대기로 되돌린다.
+    (활동·사용자당 한 행만 두는 UNIQUE 제약을 지키기 위함)
+    """
     ws = load_workspace(db, workspace_id)
     if perm.is_member(ws, user):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="이미 참여 중인 활동임")
     if not perm.can_apply_workspace(ws, user):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="종료되었거나 보관된 활동은 신청할 수 없음")
+
+    application = _find_application(ws, user.id)
+    if application is not None:
+        if application.status == "대기":
+            raise HTTPException(status.HTTP_409_CONFLICT, detail="이미 신청한 활동임")
+        application.status, application.created_at = "대기", utcnow()
+        application.decided_at = application.decided_by = None
+        db.commit()
+        return application
 
     application = WorkspaceApplication(workspace_id=ws.id, user_id=user.id)
     db.add(application)
@@ -276,6 +304,42 @@ def apply_workspace(workspace_id: int, db: DB, user: CurrentUser) -> WorkspaceAp
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, detail="이미 신청한 활동임") from error
     db.refresh(application)
+    return application
+
+
+def _find_application(ws: Workspace, user_id: int) -> WorkspaceApplication | None:
+    return next((a for a in ws.applications if a.user_id == user_id), None)
+
+
+@router.delete(
+    "/api/workspaces/{workspace_id}/applications",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="내 참가 신청 취소",
+    responses={status.HTTP_404_NOT_FOUND: {"model": ErrorOut}},
+)
+def cancel_application(workspace_id: int, db: DB, user: CurrentUser) -> None:
+    """대기 중인 본인 신청을 지운다. 대기 중인 신청이 없으면 404."""
+    ws = load_workspace(db, workspace_id)
+    application = _find_application(ws, user.id)
+    if application is None or application.status != "대기":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="대기 중인 신청이 없음")
+    db.delete(application)
+    db.commit()
+
+
+@router.post(
+    "/api/workspaces/{workspace_id}/applications/{user_id}/reject",
+    response_model=ApplicationOut,
+    summary="참가 신청 거절 (팀장)",
+    responses={status.HTTP_403_FORBIDDEN: {"model": ErrorOut}, status.HTTP_404_NOT_FOUND: {"model": ErrorOut}},
+)
+def reject_application(user_id: int, ws: LeaderWorkspace, db: DB, user: CurrentUser) -> WorkspaceApplication:
+    """대기 중인 신청을 거절로 바꾼다. 승인은 구성원 변경(PUT .../members)에서 신청자를 넣으면 된다."""
+    application = _find_application(ws, user_id)
+    if application is None or application.status != "대기":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="대기 중인 신청이 없음")
+    application.status, application.decided_at, application.decided_by = "거절", utcnow(), user.id
+    db.commit()
     return application
 
 

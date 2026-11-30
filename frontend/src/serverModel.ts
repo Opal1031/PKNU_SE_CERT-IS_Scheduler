@@ -54,7 +54,7 @@ export const trimSeconds = (value: string): string => value.slice(0, 5);
 /** 화면의 'HH:MM' 을 서버가 받는 'HH:MM:SS' 로. */
 export const withSeconds = (value: string): string => (value.length === 5 ? `${value}:00` : value);
 
-/** 활동. 서버에 없는 화면 전용 항목(applicantIds)은 비워 둔다. */
+/** 활동. 대기 중인 참가 신청자(applicantIds)도 함께 옮긴다. */
 export function toWorkspace(w: ApiWorkspace): Workspace {
   return {
     id: w.id,
@@ -69,7 +69,8 @@ export function toWorkspace(w: ApiWorkspace): Workspace {
     goal: w.goal,
     startDate: w.startDate ?? '',
     endDate: w.endDate ?? '',
-    updatedAt: w.updatedAt
+    updatedAt: w.updatedAt,
+    applicantIds: toLocalIds(w.applicantIds ?? [])
   };
 }
 

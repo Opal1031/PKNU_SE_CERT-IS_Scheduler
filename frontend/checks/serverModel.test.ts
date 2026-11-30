@@ -50,13 +50,14 @@ test('활동 변환: 기간이 비어 있으면 빈 문자열', () => {
   const w = toWorkspace({
     id: 1, type: 'project', name: '활동', initial: 'AC', field: '웹 보안', status: '진행 중',
     goal: '목표', startDate: null, endDate: null, leaderId: 3, createdBy: 3,
-    memberIds: [3, 4], updatedAt: '2026-11-19T00:00:00Z', myRole: 'leader'
+    memberIds: [3, 4], updatedAt: '2026-11-19T00:00:00Z', myRole: 'leader', applicantIds: [7]
   });
   assert.equal(w.id, 1);
   assert.deepEqual(w.memberIds, ['3', '4']);
   assert.equal(w.leaderId, '3');
   assert.equal(w.startDate, '');
   assert.equal(w.endDate, '');
+  assert.deepEqual(w.applicantIds, ['7']);
 });
 
 test('일정 변환: startDate/startTime 을 date/start 로', () => {

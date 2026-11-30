@@ -32,7 +32,16 @@ def test_member_sees_only_own_workspaces(client, spaces):
     res = client.get("/api/workspaces", headers=bob)
     assert [w["name"] for w in res.json()] == ["웹 연구"]
     assert res.json()[0]["myRole"] == "member"
-    assert client.get("/api/workspaces?scope=all", headers=bob).status_code == 403
+
+
+def test_member_can_browse_all_except_others_archived(client, spaces):
+    # 홈 '전체 활동' 탭에서 참가 신청할 활동을 찾을 수 있어야 한다. 남의 보관 활동은 지난 기록이라 뺀다.
+    res = client.get("/api/workspaces?scope=all", headers=login(client, "bob"))
+    assert res.status_code == 200
+    assert {w["name"]: w["myRole"] for w in res.json()} == {"웹 연구": "member", "암호 스터디": "viewer"}
+    # 본인이 구성원인 보관 활동은 보인다.
+    names = [w["name"] for w in client.get("/api/workspaces?scope=all", headers=login(client, "alice")).json()]
+    assert "지난 프로젝트" in names
 
 
 def test_officer_can_list_all(client, spaces):
