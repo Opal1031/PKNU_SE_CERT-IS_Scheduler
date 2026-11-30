@@ -104,12 +104,12 @@ gantt
 | 1.1 | 팀 구성·주제 선정 | 전체 | 1–3 | ✅ 완료 | |
 | 1.2 | 기술 스택 조사·결정 | 전체 | 3–4 | ✅ 완료 | React · FastAPI · MySQL |
 | 1.3 | 주제·범위 확정, 역할 배분 | 전체 | 4–5 | ✅ 완료 | 프로젝트 계획서 (10/2 제출) |
-| 1.4 | 요구사항 정의 | PM | 5–6 | 🔄 진행 중 | 요구사항 명세서 |
+| 1.4 | 요구사항 정의 | PM | 5–6 | ✅ 완료 | [요구사항 명세서](docs/requirements/요구사항_명세서.md) |
 | 2.1 | DB 설계 (ERD) | BE | 6–7 | ✅ 완료 | [ERD](docs/backend/ERD.md) |
 | 2.2 | API 명세 설계 | BE | 6–7 | ✅ 완료 | [API 명세](docs/backend/API.md) |
 | 2.3 | 화면 설계 (와이어프레임) | FE | 6–7 | ✅ 완료 | [와이어프레임](docs/frontend/wireframes/), [화면별 작업트리](docs/frontend/화면별_작업트리.md) |
 | 3.1 | GitHub 레포·브랜치 전략 | BE | 6 | ✅ 완료 | [협업 규칙](CONTRIBUTING.md), 이슈·PR 템플릿, 라벨 |
-| 3.2 | Docker·GitHub Actions CI/CD | BE | 7–8 | 🔄 진행 중 | CI 완료, Vercel 자동 배포(프론트·백엔드), Aiven MySQL |
+| 3.2 | Docker·GitHub Actions CI/CD | BE | 7–8 | ✅ 완료 | CI(SQLite·MySQL 테스트, Docker 이미지 빌드), Vercel 자동 배포(프론트·백엔드), Aiven MySQL |
 | 4.1 | 로그인·권한 관리 | BE | 7–8 | ✅ 완료 | 회원가입(임원진 승인)·로그인·로그인 만료, 비밀번호 변경, 임원진 계정 발급·아이디·역할·비활성화·비밀번호 초기화 |
 | 4.2 | 공통 레이아웃 | FE | 7–8 | ✅ 완료 | `frontend/src/App.tsx` |
 | 5.1 | 프로젝트 등록·조회·필터 API | PM | 9–10 | ✅ 완료 | 등록·수정·구성원·팀장위임·나가기·참가신청, 담당자·상태·분야·검색 필터 |
@@ -120,9 +120,9 @@ gantt
 | 6.3 | 설문·결과 화면 | AI | 11–12 | 🔄 진행 중 | 화면 구현 완료, AI 연동 예정 |
 | 7.1 | 예약 API (중복 방지) | BE | 11–12 | ✅ 완료 | 조회·신청·변경·취소. 슬롯 복합 기본키로 중복 차단 |
 | 7.2 | 캘린더·예약 현황 화면 | FE | 12–13 | ✅ 완료 | 통합 캘린더·예약 현황·신청·변경·취소 서버 연동 |
-| 8.1 | 기능 통합 및 테스트 | 전체 | 13–14 | ⏳ 예정 | |
+| 8.1 | 기능 통합 및 테스트 | 전체 | 13–14 | 🔄 진행 중 | [통합 테스트 결과](docs/test/통합_테스트_결과.md) — 운영 OpenAI 호출만 남음 |
 | 8.2 | 버그 수정 | 전체 | 14–15 | ⏳ 예정 | |
-| 8.3 | 서버 배포 | BE | 15 | ⏳ 예정 | 배포 URL |
+| 8.3 | 서버 배포 | BE | 15 | ✅ 완료 | https://cert-is.vercel.app |
 | 9.1 | 주간 회의록 작성 | PM | 1–16 | 🔄 진행 중 | 주 1회 |
 | 9.2 | 중간발표 자료 준비·발표 | PM | 7–8 | 🔄 진행 중 | 중간발표 자료 |
 | 9.3 | 최종 보고서 작성 | PM | 15–16 | ⏳ 예정 | 최종 보고서 (12/11 제출) |
@@ -170,6 +170,8 @@ flowchart LR
 ├─ docs/
 │  ├─ frontend/          화면 설계 기록, 화면별 작업트리, 와이어프레임
 │  ├─ backend/           ERD, API 명세
+│  ├─ requirements/      요구사항 명세서
+│  ├─ test/              통합 테스트 결과
 │  └─ recommend/         AI 설문 문항·분야 가중치
 ├─ assets/               로고
 ├─ docker-compose.yml    MySQL + 백엔드 API 로컬 실행
@@ -225,6 +227,8 @@ pnpm dev
 
 | 문서 | 내용 |
 |---|---|
+| [docs/requirements/요구사항_명세서.md](docs/requirements/요구사항_명세서.md) | 기능·비기능 요구사항, 계획 대비 변경, 추적표 |
+| [docs/test/통합_테스트_결과.md](docs/test/통합_테스트_결과.md) | 자동 테스트·시나리오 점검 결과와 결함 조치 |
 | [docs/backend/ERD.md](docs/backend/ERD.md) | DB 테이블과 관계, 설계 결정 |
 | [docs/backend/API.md](docs/backend/API.md) | API 목록, 권한표, 요청·응답 예시 |
 | [docs/frontend/화면별_작업트리.md](docs/frontend/화면별_작업트리.md) | 화면 구성과 구현 범위 |
