@@ -220,8 +220,15 @@ def test_next_modes_and_recommendation(client, people, monkeypatch):
     assert data["done"] is True and seen[0]["text"]["format"]["name"] == "survey_either"
     rec = data["recommendation"]
     assert [f["name"] for f in rec["fields"]] == ["웹 보안", "시스템 보안", "리버싱", "암호학", "디지털 포렌식"]
-    # 이미 참여 중인 활동과 목록에 없는 활동은 빠진다.
+    # 이미 참여 중인 활동과 목록에 없는 활동은 빠진다. 스키마도 참여하지 않은 활동 이름만 허용한다.
     assert rec["activities"] == [{"name": "웹 해킹 스터디", "reason": "웹 보안 분야"}]
+    rec_schema = seen[0]["text"]["format"]["schema"]["properties"]["recommendation"]["anyOf"][0]
+    assert rec_schema["properties"]["activities"]["items"]["properties"]["name"]["enum"] == ["웹 해킹 스터디"]
+    # 모델이 활동을 하나도 고르지 않으면 1·2위 분야(웹 보안·시스템 보안)와 같은 분야의 활동을 넣는다.
+    _fake(monkeypatch, _recommendation(activities=[]))
+    rec = client.post("/api/ai/survey/next", json={"turns": _turns(5), "activities": ACTIVITIES},
+                      headers=headers).json()["recommendation"]
+    assert rec["activities"] == [{"name": "웹 해킹 스터디", "reason": "추천 분야인 웹 보안 분야의 활동이에요."}]
     # 개수가 넘치면 거절하지 않고 자른다. 활동은 거른 뒤 3개까지.
     many = [{"name": f"활동 {i}", "type": "study", "field": "웹 보안", "status": "계획", "goal": "g"} for i in range(5)]
     _fake(monkeypatch, _recommendation(next_steps=[f"할 일 {i}" for i in range(6)],

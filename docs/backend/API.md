@@ -290,7 +290,7 @@ WebSocket 엔드포인트는 로컬 개발·Docker 배포용으로 남겨 둔다
 | POST | `/api/ai/survey/chat` | 로그인 | 후속 질문. 설문 결과로 `{answers}`(기본 15문항) 또는 `{dialogue, recommendation}`(대화형) 중 하나와 `{messages, activities}` → `{answer}` |
 | GET | `/api/ai/survey/examples` | 로그인 | `SKILL.md`의 예시 질문 목록 |
 
-**대화형 설문 규칙** — 질문 방식과 추천 기준은 `backend/app/ai/QUESTION_SKILL.md`. 5문항 전에는 질문만, 5~7문항에서는 AI가 끝낼지 고르고, 8문항이면 추천만 받는다. 응답은 모드별 JSON 스키마(`text.format: json_schema`, strict)로 받고 서버가 다시 검사한다: AI는 선택지마다 가리키는 분야(`field`)를 함께 내고, 한 질문의 선택지는 모두 다른 분야여야 한다(예·아니요형 질문 차단, 화면에는 글만 보냄). 선택지 중복·`잘 모르겠다`는 빼고, 3개 미만이거나 분야가 겹치거나 앞 질문을 반복하면 다시 받는다(1회). `recommendation`은 `{summary, fields: [{name, score 0~100, reason}] × 5(점수 순), next_steps(최대 4), activities: [{name, reason}](최대 3)}`이며, 활동은 보낸 목록에 있고 `joined: false`인 것만 남긴다.
+**대화형 설문 규칙** — 질문 방식과 추천 기준은 `backend/app/ai/QUESTION_SKILL.md`. 5문항 전에는 질문만, 5~7문항에서는 AI가 끝낼지 고르고, 8문항이면 추천만 받는다. 응답은 모드별 JSON 스키마(`text.format: json_schema`, strict)로 받고 서버가 다시 검사한다: AI는 선택지마다 가리키는 분야(`field`)를 함께 내고, 한 질문의 선택지는 모두 다른 분야여야 한다(예·아니요형 질문 차단, 화면에는 글만 보냄). 선택지 중복·`잘 모르겠다`는 빼고, 3개 미만이거나 분야가 겹치거나 앞 질문을 반복하면 다시 받는다(1회). `recommendation`은 `{summary, fields: [{name, score 0~100, reason}] × 5(점수 순), next_steps(최대 4), activities: [{name, reason}](최대 3)}`이며, 활동은 보낸 목록에 있고 `joined: false`인 것만 남기며(스키마에서도 그 이름만 허용), AI가 하나도 고르지 않으면 1·2위 분야와 같은 분야의 활동을 서버가 채운다.
 
 **활동 요약** — `activities`는 화면의 미완료 활동 최대 100개 `{name, type, field, status, goal, joined}`. 서버 DB로 검증하지 않은 자료로 다룬다.
 

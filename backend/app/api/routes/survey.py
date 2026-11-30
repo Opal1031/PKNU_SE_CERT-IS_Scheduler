@@ -9,6 +9,7 @@
 한도(AI_DAILY_LIMIT)를 넘으면 429.
 """
 
+import copy
 import datetime as dt
 import json
 from pathlib import Path
@@ -252,26 +253,33 @@ _RECOMMEND_SCHEMA = {
     "additionalProperties": False,
 }
 _NULL = {"type": "null"}
-MODES: dict[str, tuple[dict[str, Any], str]] = {
-    # 모드: (done·question·recommendation 의 스키마, 모델에게 주는 이번 할 일)
-    "question": (
-        {"done": {"type": "boolean", "enum": [False]}, "question": _QUESTION_SCHEMA, "recommendation": _NULL},
-        "아직 추천하지 말고 다음 질문 하나를 만드세요. 예·아니요로 답하는 질문은 안 됩니다. "
-        "done=false, recommendation=null.",
-    ),
-    "either": (
-        {
-            "done": {"type": "boolean"},
-            "question": {"anyOf": [_QUESTION_SCHEMA, _NULL]},
-            "recommendation": {"anyOf": [_RECOMMEND_SCHEMA, _NULL]},
-        },
-        "앞선 분야가 뚜렷하게 갈렸으면 done=true 와 recommendation 을, 아니면 done=false 와 다음 question 을 주세요.",
-    ),
-    "recommend": (
-        {"done": {"type": "boolean", "enum": [True]}, "question": _NULL, "recommendation": _RECOMMEND_SCHEMA},
-        "질문은 끝났습니다. done=true 와 recommendation 을 주세요. question=null.",
-    ),
+TASKS = {
+    # 모드별로 모델에게 주는 이번 할 일
+    "question": "아직 추천하지 말고 다음 질문 하나를 만드세요. 예·아니요로 답하는 질문은 안 됩니다. "
+    "done=false, recommendation=null.",
+    "either": "앞선 분야가 뚜렷하게 갈렸으면 done=true 와 recommendation 을, "
+    "아니면 done=false 와 다음 question 을 주세요.",
+    "recommend": "질문은 끝났습니다. done=true 와 recommendation 을 주세요. question=null.",
 }
+
+
+def _properties(mode: str, open_names: list[str]) -> dict[str, Any]:
+    """모드별 출력 스키마(done·question·recommendation).
+
+    추천 활동 이름은 아직 참여하지 않은 활동 중에서만 고르게 한다(enum).
+    """
+    rec = copy.deepcopy(_RECOMMEND_SCHEMA)
+    if open_names:
+        rec["properties"]["activities"]["items"]["properties"]["name"] = {"type": "string", "enum": open_names}
+    if mode == "question":
+        return {"done": {"type": "boolean", "enum": [False]}, "question": _QUESTION_SCHEMA, "recommendation": _NULL}
+    if mode == "recommend":
+        return {"done": {"type": "boolean", "enum": [True]}, "question": _NULL, "recommendation": rec}
+    return {
+        "done": {"type": "boolean"},
+        "question": {"anyOf": [_QUESTION_SCHEMA, _NULL]},
+        "recommendation": {"anyOf": [rec, _NULL]},
+    }
 
 
 def _mode(asked: int) -> str:
@@ -308,6 +316,12 @@ def _clean_recommendation(raw: Any, activities: list[Activity]) -> dict[str, Any
     for pick in rec.activities:
         if pick.name in open_names and all(p.name != pick.name for p in picks):
             picks.append(pick)
+    if not picks:
+        # 모델이 하나도 고르지 않으면 1·2위 분야와 같은 분야의 활동을 대신 넣는다(실제 서비스에서 자주 비었음).
+        for top in [f for f in rec.fields[:2] if f.score > 0]:
+            for a in activities:
+                if not a.joined and a.field == top.name and all(p.name != a.name for p in picks):
+                    picks.append(Pick(name=a.name, reason=f"추천 분야인 {top.name} 분야의 활동이에요."))
     rec.activities = picks[:3]
     return rec.model_dump()
 
@@ -329,7 +343,8 @@ def survey_next(payload: NextRequest, db: DB, user: CurrentUser) -> dict[str, An
     key = _check_quota(db, user.id)
     asked = len(payload.turns)
     mode = _mode(asked)
-    properties, task = MODES[mode]
+    open_names = list(dict.fromkeys(a.name for a in payload.activities if not a.joined))
+    properties, task = _properties(mode, open_names), TASKS[mode]
     context = {
         "task": task,
         "asked": asked,
