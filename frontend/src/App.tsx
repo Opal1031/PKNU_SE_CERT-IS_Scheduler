@@ -99,7 +99,8 @@ export default function App() {
     route = parse(hash),
     w = workspace(model, route.workspaceId);
   const chatActivity = loggedIn && w && member(w, session.userId) ? w : undefined;
-  const docs = w ? model.rooms.filter(r => same(r.workspaceId, w.id)) : [];
+  // 보관된 방은 서버가 대화·회의록 열람을 막으므로 회의록 목록에서 뺀다(방 관리 창에서만 복원).
+  const docs = w ? model.rooms.filter(r => same(r.workspaceId, w.id) && !r.archived) : [];
   const doc = route.roomId
     ? docs.find(r => same(r.id, route.roomId))
     : docs.find(r => same(r.id, prefs.chatRooms[String(w?.id)])) || docs.at(-1);

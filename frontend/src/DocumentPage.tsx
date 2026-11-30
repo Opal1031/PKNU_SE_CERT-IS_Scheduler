@@ -30,7 +30,7 @@ export default function DocumentPage({
     saved = m.documents[r.id],
     body = draft?.body ?? saved;
   // 이전 자료의 숫자 ID와 URL·양식의 문자열 ID를 공통 조회 규칙으로 비교한다.
-  const edit = writable(workspace(m, r.workspaceId), s),
+  const edit = writable(workspace(m, r.workspaceId), s) && !r.archived,
     dirty = body !== saved;
   // 초안을 시작한 버전과 현재 저장본 버전이 다르면 충돌로 본다.
   const conflict = !!draft && draft.baseVersion !== meta.version;
