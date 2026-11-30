@@ -1,7 +1,8 @@
 // 프론트엔드 자료 모델과 브라우저 저장소. 활동·방·일정·예약·회의록 자료를 localStorage 에
 // 보관하고, 권한 판정·입력 검증과 대화상자 폼 변경 처리(applyForm), 화면 설정 저장을 맡는다.
 import seed from './seed.json' with { type: 'json' };
-import { isSurveyAnswer, surveyQuestions } from './recommend.ts';
+import { isAiDialogue, isSurveyAnswer, surveyQuestions } from './recommend.ts';
+import type { AiDialogue } from './recommend.ts';
 import type { SurveyAnswer } from './recommend';
 
 /** 자료 ID(샘플 자료는 숫자, 새로 만든 자료는 문자열)와 현재 사용자 세션(사용자 ID, 임원진 여부). */
@@ -27,6 +28,13 @@ export const users = [
 export function setUsers(list: { id: number; name: string }[]) {
   users.length = 0;
   for (const u of list) users.push({ id: String(u.id), name: u.name });
+}
+/** 로그인한 계정을 사용자 목록에 먼저 넣어 둔다. 전체 목록을 받기 전에도 머리글에 이름이 보이게 한다. */
+export function rememberUser(user: { id: number; name: string }) {
+  const id = String(user.id),
+    known = users.find(u => u.id === id);
+  if (known) known.name = user.name;
+  else users.push({ id, name: user.name });
 }
 
 /** 활동(프로젝트·스터디). 구성원·팀장·목표·기간·진행 상태를 가진다. */
@@ -629,6 +637,10 @@ export interface Preferences extends Session {
   calendarScope: string;
   calendarPins: Record<string, string[]>;
   aiSurveys: Record<string, SurveyAnswer[]>;
+  /** 대화형 AI 설문 진행 상태(사용자별). */
+  aiDialogues: Record<string, AiDialogue>;
+  /** 사용자가 고른 설문 방식. 없으면 AI를 쓸 수 있을 때 대화형으로 시작한다. */
+  aiSurveyMode: Record<string, 'dynamic' | 'fixed'>;
   listType: string;
   listField: string;
   listStatus: string;
@@ -655,36 +667,50 @@ export const defaultPreferences: Preferences = {
   calendarScope: 'mine',
   calendarPins: {},
   aiSurveys: {},
+  aiDialogues: {},
+  aiSurveyMode: {},
   listType: 'all',
   listField: 'all',
   listStatus: 'active',
   listOwner: 'all',
   listOrder: 'recent'
 };
+// 저장 값의 사용자 키. 서버 계정 ID('3')는 사용자 목록을 받기 전이라 목록으로 확인할 수 없으므로
+// 형식만 본다(목록으로 거르면 새로고침 때마다 설문 응답과 일정 즐겨찾기가 지워졌다).
+const userKey = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 64;
+// 사용자 키가 올바르고 값 검사를 통과한 항목만 남긴다.
+const perUser = <T,>(value: unknown, ok: (item: unknown) => item is T): Record<string, T> =>
+  Object.fromEntries(
+    Object.entries(value && typeof value === 'object' && !Array.isArray(value) ? value : {}).filter(
+      ([user, item]) => userKey(user) && ok(item)
+    )
+  ) as Record<string, T>;
 /**
  * 저장된 화면 설정을 기본값과 합쳐 읽는다. 사용자 ID·채팅 너비(240~460)를 바로잡고,
- * 일정 즐겨찾기·설문 응답은 알 수 없는 사용자나 형식이 틀린 값을 걸러낸다.
+ * 일정 즐겨찾기·설문 응답은 형식이 틀린 값을 걸러낸다.
  */
 export function loadPreferences(): Preferences {
   const p = { ...defaultPreferences, ...readLocal<Partial<Preferences>>(UI_STORE, {}) };
-  p.userId = uid(p.userId) || 'me';
+  p.userId = userKey(p.userId) ? p.userId : 'me';
   p.chatWidth = Math.min(460, Math.max(240, Number(p.chatWidth) || 300));
   p.calendarPins = Object.fromEntries(
     Object.entries(p.calendarPins && typeof p.calendarPins === 'object' ? p.calendarPins : {})
-      .filter(([user, ids]) => !!uid(user) && Array.isArray(ids))
+      .filter(([user, ids]) => userKey(user) && Array.isArray(ids))
       .map(([user, ids]) => [
         user,
         [...new Set(ids.filter(id => typeof id === 'string' || typeof id === 'number').map(String))]
       ])
   );
-  p.aiSurveys = Object.fromEntries(
-    Object.entries(p.aiSurveys && typeof p.aiSurveys === 'object' ? p.aiSurveys : {}).filter(
-      ([user, answers]) =>
-        !!uid(user) &&
-        Array.isArray(answers) &&
-        answers.length <= surveyQuestions.length &&
-        Array.from(answers).every(isSurveyAnswer)
-    )
+  p.aiSurveys = perUser(
+    p.aiSurveys,
+    (answers): answers is SurveyAnswer[] =>
+      Array.isArray(answers) && answers.length <= surveyQuestions.length && answers.every(isSurveyAnswer)
+  );
+  p.aiDialogues = perUser(p.aiDialogues, isAiDialogue);
+  p.aiSurveyMode = perUser(
+    p.aiSurveyMode,
+    (mode): mode is 'dynamic' | 'fixed' => mode === 'dynamic' || mode === 'fixed'
   );
   return p;
 }

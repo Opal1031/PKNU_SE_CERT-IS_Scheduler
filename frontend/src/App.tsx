@@ -38,6 +38,7 @@ import {
   room,
   same,
   setDraft,
+  rememberUser,
   setUsers,
   subscribe,
   UI_STORE,
@@ -205,6 +206,8 @@ export default function App() {
   // 서버 계정으로 로그인 상태를 만든다. 세션 사용자 ID 는 서버 계정 ID(문자열)이고,
   // 화면이 이름을 찾을 수 있도록 사용자 목록도 서버에서 받아 둔다.
   function enter(user: ApiUser) {
+    // 전체 사용자 목록을 받기 전에도 머리글에 '알 수 없는 사용자'가 보이지 않게 내 이름부터 넣는다.
+    rememberUser(user);
     setAccount(user);
     setPrefs({ userId: String(user.id), officer: user.officer, scope: 'mine' });
     setLoggedIn(true);

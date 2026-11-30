@@ -3,7 +3,15 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { rankSurvey, surveyFields, surveyQuestions } from '../src/recommend.ts';
+import {
+  emptyDialogue,
+  isAiDialogue,
+  maxDynamicQuestions,
+  rankSurvey,
+  surveyFields,
+  surveyQuestions,
+  UNKNOWN_ANSWER
+} from '../src/recommend.ts';
 import {
   applyForm,
   calendarEvents,
@@ -111,7 +119,9 @@ test('survey preferences preserve separate users and reject invalid saved respon
       aiSurveys: {
         me: [0, null, 4],
         gitae: Array(15).fill(3),
-        unknown: [4],
+        // 서버 계정 ID. 앱을 열 때는 사용자 목록을 아직 받지 않았으므로 목록에 없어도 남아야 한다.
+        '3': [4],
+        '': [1],
         minseo: [5],
         hyelim: 'bad',
         jisu: Array(16).fill(2),
@@ -119,7 +129,7 @@ test('survey preferences preserve separate users and reject invalid saved respon
       }
     })
   );
-  assert.deepEqual(loadPreferences().aiSurveys, { me: [0, null, 4], gitae: Array(15).fill(3) });
+  assert.deepEqual(loadPreferences().aiSurveys, { me: [0, null, 4], gitae: Array(15).fill(3), '3': [4] });
   values.set(UI_STORE, JSON.stringify({ aiSurveys: null }));
   assert.deepEqual(loadPreferences().aiSurveys, {});
 });
@@ -129,20 +139,56 @@ test('personal calendar pins load old preferences and preserve separate users wi
   values.set(
     UI_STORE,
     JSON.stringify({
-      userId: 'gitae',
+      userId: '3',
       calendarPins: {
         me: [1, '1', 'event-2', null],
         gitae: ['event-3', 'event-4'],
-        unknown: ['event-5'],
+        '3': ['event-5'],
         minseo: 'bad'
       }
     })
   );
   const prefs = loadPreferences();
-  assert.equal(prefs.userId, 'gitae');
-  assert.deepEqual(prefs.calendarPins, { me: ['1', 'event-2'], gitae: ['event-3', 'event-4'] });
+  assert.equal(prefs.userId, '3');
+  assert.deepEqual(prefs.calendarPins, { me: ['1', 'event-2'], gitae: ['event-3', 'event-4'], '3': ['event-5'] });
+  values.set(UI_STORE, JSON.stringify({ userId: 42 }));
+  assert.equal(loadPreferences().userId, 'me');
   values.set(UI_STORE, JSON.stringify({ calendarPins: null }));
   assert.deepEqual(loadPreferences().calendarPins, {});
+});
+
+test('dynamic survey progress is saved per user and invalid saved states are dropped', () => {
+  const turn = { question: '주말에 뭘 할까요?', choices: ['분해', '퍼즐', '산책'], answer: '퍼즐' };
+  const recommendation = {
+    summary: '암호학부터 탐구해 보세요.',
+    fields: surveyFields.map((field, i) => ({ name: field.name, score: 90 - i * 10, reason: '퍼즐을 골랐어요' })),
+    next_steps: ['CTF 암호 문제 풀기', '고전 암호 직접 만들어 보기'],
+    activities: [{ name: '암호 스터디', reason: '암호학 분야' }]
+  };
+  const ok = { turns: [turn], pending: null, recommendation };
+  const waiting = { turns: [], pending: { text: '첫 질문', choices: ['가', '나', '다'] }, recommendation: null };
+  values.set(
+    UI_STORE,
+    JSON.stringify({
+      aiSurveyMode: { '3': 'fixed', '4': 'dynamic', '5': 'other' },
+      aiDialogues: {
+        '3': ok,
+        '4': waiting,
+        // 답이 선택지에 없음, 질문 수 초과, 대기와 추천이 함께 있음, 분야 누락
+        '5': { ...ok, turns: [{ ...turn, answer: '없는 답' }] },
+        '6': { ...ok, turns: Array(maxDynamicQuestions + 1).fill(turn) },
+        '7': { ...waiting, recommendation },
+        '8': { ...ok, recommendation: { ...recommendation, fields: recommendation.fields.slice(1) } },
+        '9': { ...ok, turns: [{ ...turn, answer: UNKNOWN_ANSWER }] }
+      }
+    })
+  );
+  const prefs = loadPreferences();
+  assert.deepEqual(Object.keys(prefs.aiDialogues).sort(), ['3', '4', '9']);
+  assert.deepEqual(prefs.aiDialogues['3'], ok);
+  assert.deepEqual(prefs.aiSurveyMode, { '3': 'fixed', '4': 'dynamic' });
+  assert.ok(!isAiDialogue({ turns: [], pending: { text: '질문', choices: ['하나'] }, recommendation: null }));
+  assert.ok(isAiDialogue(emptyDialogue));
 });
 
 // 이전 저장 자료 변환, 활동 생성·구성원 변경

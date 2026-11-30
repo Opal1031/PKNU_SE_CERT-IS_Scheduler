@@ -1,25 +1,56 @@
-// AI 설문 화면. 15개 문항을 대화 형식으로 하나씩 묻고, 응답 점수로 보안 분야 순위와
-// 추천 활동·직무를 보여 준다. 응답은 사용자별로 화면 설정(prefs)에 저장한다.
+// AI 설문 화면. OpenAI 키가 있으면 대화형 설문(DynamicSurvey: AI가 답을 보고 다음 질문을 만들고 분야를 추천),
+// 없거나 사용자가 고르면 기본 15문항 설문(아래 FixedSurvey: 응답 점수 × 가중치로 순위)을 보여 준다.
+// 응답은 사용자별로 화면 설정(prefs)에 저장한다.
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { askSurvey, surveyExamples } from './api';
+import { aiStatus } from './api';
+import type { AiStatus } from './api';
+import DynamicSurvey from './DynamicSurvey';
+import FollowUpChat, { aiActivities } from './FollowUpChat';
 import { canView, name, url } from './model';
 import { answerLabels, rankSurvey, surveyQuestions } from './recommend';
 import type { SurveyAnswer } from './recommend';
 import { Heading, Icon } from './ui';
 import type { ViewProps } from './ui';
 
-/** AI 설문 페이지. 진행 중에는 질문 대화와 답변 입력을, 모두 답하면 추천 결과를 보여 준다. */
-export default function Survey({ model: m, session: s, prefs: p, setPrefs, open }: ViewProps) {
+/** AI 설문 페이지. AI 사용 가능 여부를 확인해 설문 방식을 고른다. */
+export default function Survey(props: ViewProps) {
+  const { session: s, prefs: p, setPrefs } = props;
+  const [status, setStatus] = useState<AiStatus | null | undefined>(undefined);
+  useEffect(() => {
+    aiStatus()
+      .then(setStatus)
+      .catch(() => setStatus(null)); // 확인하지 못하면 기본 설문으로 진행한다.
+  }, []);
+  const setMode = (mode: 'dynamic' | 'fixed') => setPrefs({ aiSurveyMode: { ...p.aiSurveyMode, [s.userId]: mode } });
+  if (status === undefined)
+    return (
+      <div className="survey-page">
+        <Heading title="AI 설문" />
+        <p className="note-line" role="status">
+          설문을 준비하는 중…
+        </p>
+      </div>
+    );
+  const enabled = !!status?.enabled;
+  if (enabled && status && (p.aiSurveyMode[s.userId] || 'dynamic') === 'dynamic')
+    return <DynamicSurvey {...props} status={status} onFixed={() => setMode('fixed')} />;
+  return <FixedSurvey {...props} onDynamic={enabled ? () => setMode('dynamic') : undefined} />;
+}
+
+/** 기본 15문항 설문. 진행 중에는 질문 대화와 답변 입력을, 모두 답하면 추천 결과를 보여 준다. */
+function FixedSurvey({
+  model: m,
+  session: s,
+  prefs: p,
+  setPrefs,
+  open,
+  onDynamic
+}: ViewProps & { onDynamic?: () => void }) {
   // 진행 상태: 저장된 응답 수만큼 진행한 것으로 보고 이어 시작한다.
   // selected는 현재 문항에서 새로 고른 답이며, 없으면 저장된 답을 선택값으로 쓴다.
   const answers = p.aiSurveys[s.userId] || [];
   const [step, setStep] = useState(answers.length),
     [selected, setSelected] = useState<SurveyAnswer | undefined>(undefined);
-  const [question, setQuestion] = useState('');
-  const [chat, setChat] = useState<{ role: 'user' | 'assistant'; content: string }[]>([]);
-  const [chatError, setChatError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [examples, setExamples] = useState<string[]>([]);
   const current = useRef<HTMLElement>(null),
     result = useRef<HTMLElement>(null),
     messages = useRef<HTMLDivElement>(null);
@@ -45,9 +76,6 @@ export default function Survey({ model: m, session: s, prefs: p, setPrefs, open 
     (done ? result.current : current.current)?.focus({ preventScroll: true });
     if (messages.current) messages.current.scrollTop = messages.current.scrollHeight;
   }, [step]);
-  useEffect(() => {
-    if (done && !examples.length) surveyExamples().then(data => setExamples(data.questions)).catch(() => undefined);
-  }, [done, examples.length]);
 
   // 문항 이동, 답변 제출(현재 문항 응답 저장 후 다음 문항), 응답을 비우고 처음부터 다시 시작
   function move(index: number) {
@@ -60,36 +88,11 @@ export default function Survey({ model: m, session: s, prefs: p, setPrefs, open 
     const next = [...answers];
     next[step] = choice;
     setPrefs({ aiSurveys: { ...p.aiSurveys, [s.userId]: next } });
-    setChat([]);
     move(step + 1);
   }
   function restart() {
     setPrefs({ aiSurveys: { ...p.aiSurveys, [s.userId]: [] } });
-    setChat([]);
     move(0);
-  }
-  async function ask(event: React.FormEvent) {
-    event.preventDefault();
-    const content = question.trim();
-    if (!content || loading) return;
-    const messages = [...chat, { role: 'user' as const, content }].slice(-9);
-    setLoading(true);
-    setChatError('');
-    try {
-      const openActivities = m.workspaces
-        .filter(activity => ['계획', '진행 중', '보류'].includes(activity.status))
-        .slice(0, 100)
-        .map(({ name, type, field, status, goal }) => ({
-          name: name.slice(0, 100), type, field: field.slice(0, 30), status, goal: goal.slice(0, 500)
-        }));
-      const { answer } = await askSurvey(answers, messages, openActivities);
-      setChat([...messages, { role: 'assistant', content: answer }]);
-      setQuestion('');
-    } catch (error) {
-      setChatError(error instanceof Error ? error.message : '응답을 가져오지 못했어요.');
-    } finally {
-      setLoading(false);
-    }
   }
   return (
     <div className="survey-page">
@@ -105,7 +108,12 @@ export default function Survey({ model: m, session: s, prefs: p, setPrefs, open 
             </button>
           </>
         ) : (
-          <span className="tag">나의 탐구 스타일 찾기</span>
+          <span className="tag">기본 15문항 설문</span>
+        )}
+        {onDynamic && (
+          <button className="button quiet small" onClick={onDynamic}>
+            AI 대화형 설문으로
+          </button>
         )}
       </Heading>
       {/* 설문 진행 화면: 질문 대화 영역과 답변 입력 폼 */}
@@ -351,23 +359,11 @@ export default function Survey({ model: m, session: s, prefs: p, setPrefs, open 
             응답 기반 관심 방향이며 실력·적성 판정이 아니에요. 다섯 분야가 보안 분야 전체를 대표하지는 않아요.
           </p>
           {ranking.length > 0 && (
-            <section className="home-panel survey-result-card" aria-label="설문 결과 후속 질문">
-              <h3>결과에 관해 질문하기</h3>
-              <p className="note-line">질문, 설문 문항·선택 답변·가중치, 현재 화면의 미완료 활동 이름·분야·상태·목표가 OpenAI API로 전송됩니다. 이름이나 비밀번호는 입력하지 마세요.</p>
-              {examples.length > 0 && <details>
-                <summary>예시 질문 {examples.length}개 보기</summary>
-                <div className="button-row" aria-label="예시 질문">
-                  {examples.map(example => <button key={example} type="button" className="button quiet small" onClick={() => setQuestion(example)}>{example}</button>)}
-                </div>
-              </details>}
-              {chat.map((message, index) => <p key={index}><strong>{message.role === 'user' ? '나' : 'AI'}:</strong> {message.content}</p>)}
-              <form onSubmit={ask}>
-                <label htmlFor="survey-followup">후속 질문</label>
-                <input id="survey-followup" value={question} onChange={event => setQuestion(event.target.value)} maxLength={1000} required />
-                <button className="button" disabled={loading}>{loading ? '답변 생성 중…' : '질문 보내기'}</button>
-              </form>
-              {chatError && <p role="alert">{chatError}</p>}
-            </section>
+            <FollowUpChat
+              context={{ answers }}
+              activities={aiActivities(m, s)}
+              sent="설문 문항·선택 답변·가중치"
+            />
           )}
         </section>
       )}
