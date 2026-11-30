@@ -65,6 +65,8 @@ class Settings:
     openai_model: str = field(default_factory=lambda: os.getenv("OPENAI_MODEL", "gpt-4o-mini"))
     openai_base_url: str | None = field(default_factory=lambda: (os.getenv("OPENAI_BASE_URL") or "").strip() or None)
     openai_timeout_seconds: float = field(default_factory=lambda: float(os.getenv("OPENAI_TIMEOUT_SECONDS", "20")))
+    # 사용자 한 명이 하루(한국 시각 자정 기준)에 보낼 수 있는 AI 질문 수. 요금 폭주를 막는다.
+    ai_daily_limit: int = field(default_factory=lambda: int(os.getenv("AI_DAILY_LIMIT", "30")))
     # 프론트엔드 개발 서버(vite)가 127.0.0.1:8765에서 실행된다.
     cors_origins: list[str] = field(
         default_factory=lambda: _split(os.getenv("CORS_ORIGINS", "http://127.0.0.1:8765,http://localhost:8765"))

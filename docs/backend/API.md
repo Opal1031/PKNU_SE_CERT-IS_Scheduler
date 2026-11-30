@@ -275,7 +275,7 @@ WebSocket 엔드포인트는 로컬 개발·Docker 배포용으로 남겨 둔다
 
 | WBS · 담당 | 메서드 | 경로 | 권한 | 비고 |
 |---|---|---|---|---|
-| 6.x · AI | POST | `/api/ai/survey/chat` | 로그인 | `{answers, messages, activities}` → `{answer}` (서버가 문항·가중치·점수 계산 후 현재 화면의 미완료 활동 요약과 함께 OpenAI Responses API 호출) |
+| 6.x · AI | POST | `/api/ai/survey/chat` | 로그인 | `{answers, messages, activities}` → `{answer}` (서버가 문항·가중치·점수 계산 후 현재 화면의 미완료 활동 요약과 함께 OpenAI Responses API 호출). 키 없음 503, 하루 한도(`AI_DAILY_LIMIT`, 기본 30회) 초과 429, OpenAI 실패 502 |
 | 6.x · AI | GET | `/api/ai/survey/examples` | 로그인 | `SKILL.md`의 예시 질문 목록 |
 | 6.x · AI | POST | `/api/ai/survey` | 로그인 | `{answers}` → `{scores, recommendation}` (미구현 계획) |
 | 6.x · AI | GET | `/api/ai/survey/latest` | 로그인 | 마지막 결과 복원 (미구현 계획) |
