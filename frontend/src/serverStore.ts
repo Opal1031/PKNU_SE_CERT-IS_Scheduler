@@ -201,6 +201,11 @@ export async function submitForm(modal: ModalState, f: FormData, s: Session): Pr
       await api.leaveWorkspace(wid());
       return;
 
+    // 활동 보관(팀장·임원진). 활동 상세·활동 정보 창의 '보관' 버튼에서 온다.
+    case 'workspace-archive':
+      await api.archiveWorkspace(wid());
+      return;
+
     case 'event': {
       const body = {
         title: get('title'),
@@ -287,11 +292,6 @@ export async function submitForm(modal: ModalState, f: FormData, s: Session): Pr
     default:
       throw new Error(`아직 서버에 연결되지 않은 작업이에요: ${modal.kind}`);
   }
-}
-
-/** 활동 보관(목록에서 치우기). 삭제 대신 쓰는 정리 수단. */
-export async function archiveWorkspace(w: Workspace): Promise<void> {
-  await api.archiveWorkspace(toServerId(w.id));
 }
 
 /**

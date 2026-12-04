@@ -15,6 +15,7 @@ import {
 import {
   applyForm,
   calendarEvents,
+  canArchive,
   canChat,
   canView,
   dashboardDeadlines,
@@ -228,6 +229,18 @@ test('creation makes the creator leader of another activity; delegation applies 
     () => applyForm({ kind: 'members', workspaceId: wid }, form({ members: ['me'], leader: 'me' }), me),
     /팀장/
   );
+});
+test('archive is allowed for the leader or an officer, once, and makes the activity read-only', () => {
+  const m = getSnapshot();
+  // 4번 활동은 'me'가 참여하지 않은 남의 활동
+  assert.equal(canArchive(workspace(m, 1), me), true);
+  assert.equal(canArchive(workspace(m, 4), me), false);
+  assert.equal(canArchive(workspace(m, 4), officer), true);
+  assert.throws(() => applyForm({ kind: 'workspace-archive', workspaceId: 4 }, form({}), me), /임원진/);
+  applyForm({ kind: 'workspace-archive', workspaceId: 4 }, form({}), officer);
+  assert.equal(workspace(getSnapshot(), 4)!.status, '보관');
+  assert.equal(canArchive(workspace(getSnapshot(), 4), officer), false);
+  assert.throws(() => applyForm({ kind: 'workspace-archive', workspaceId: 4 }, form({}), officer), /이미/);
 });
 test('roster removal prunes room access, preserves records and requires a remaining leader', () => {
   const m = fresh(),
