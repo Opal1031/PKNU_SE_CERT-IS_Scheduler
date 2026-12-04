@@ -207,6 +207,9 @@ export const leader = (w: Workspace | undefined, user: string) => member(w, user
 /** 활동 조회는 구성원 또는 임원진, 쓰기는 보관되지 않은 활동의 구성원만 가능. */
 export const canView = (w: Workspace | undefined, s: Session) => !!w && (member(w, s.userId) || s.officer);
 export const writable = (w: Workspace | undefined, s: Session) => !!w && member(w, s.userId) && w.status !== '보관';
+/** 활동 보관: 팀장 또는 임원진(서버 POST /archive 와 같은 규칙). 이미 보관된 활동은 제외. */
+export const canArchive = (w: Workspace | undefined, s: Session) =>
+  !!w && w.status !== '보관' && (leader(w, s.userId) || s.officer);
 /** 채팅 쓰기·읽기 권한. 보관되지 않은 방의 방·활동 구성원이어야 하며, 보관 활동에서는 읽기만 가능. */
 export const canChat = (r: Room | undefined, w: Workspace | undefined, s: Session) =>
   !!r && !r.archived && writable(w, s) && r.memberIds.includes(s.userId);
@@ -593,6 +596,7 @@ export type ModalKind =
   | 'workspace-edit'
   | 'members'
   | 'leave'
+  | 'workspace-archive'
   | 'event'
   | 'event-delete'
   | 'booking'
@@ -732,6 +736,7 @@ export function applyForm(modal: ModalState, f: FormData, s: Session): Id | unde
     'workspace-edit': '활동 정보 변경',
     members: '구성원 및 팀장 변경',
     leave: '활동 탈퇴',
+    'workspace-archive': '활동 보관',
     event: '일정 변경',
     'event-delete': '일정 삭제',
     booking: '예약 확정 / 변경',
@@ -798,6 +803,12 @@ export function applyForm(modal: ModalState, f: FormData, s: Session): Id | unde
         return wid;
       }
       // 활동 정보 변경, 구성원·팀장 변경(팀장 전용)
+      // 활동 보관: 팀장 또는 임원진. 기록은 남기고 조회 전용으로 바꾼다.
+      case 'workspace-archive':
+        if (!w) throw new Error('활동을 확인해야 함');
+        if (!canArchive(w, s)) throw new Error(w.status === '보관' ? '이미 보관된 활동임' : '활동 팀장 또는 임원진만 보관할 수 있음');
+        Object.assign(w, { status: '보관', updatedAt: iso() });
+        break;
       case 'workspace-edit':
         requireLeader(w, s);
         if (!get('name')) throw new Error('이름이 공백임');

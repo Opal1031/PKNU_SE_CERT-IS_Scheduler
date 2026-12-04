@@ -11,6 +11,7 @@ import {
   bookingEditable,
   bookingStarts,
   bookingEnds,
+  canArchive,
   canView,
     eventEditable,
   fields,
@@ -277,6 +278,7 @@ export default function Dialog({
     'workspace-edit': '활동 정보',
     members: '구성원 및 팀장 위임',
     leave: '활동 탈퇴',
+    'workspace-archive': '활동 보관',
     event: e ? '일정 수정' : '일정 등록',
     'event-delete': '일정 삭제',
     booking: b ? '예약 변경' : '예약 신청',
@@ -915,6 +917,17 @@ export default function Dialog({
     case 'leave':
       body = <p>활동과 방 접근권을 잃지만 작성 기록은 유지됨. 팀장은 먼저 위임해야 함</p>;
       break;
+    case 'workspace-archive':
+      body = (
+        <>
+          <p>
+            <strong>{w?.name}</strong> 활동을 보관함. 조회 전용이 되어 일정·회의록·채팅·예약을 더 이상 쓸 수 없고,
+            일반 부원의 활동 목록에서 사라짐
+          </p>
+          <p className="note-line">기록은 지우지 않음. 되돌리려면 팀장이 활동 정보에서 상태를 바꾸면 됨</p>
+        </>
+      );
+      break;
     case 'event-delete':
       body = <p>이 일정을 삭제 처리함. 변경 기록은 유지됨</p>;
       break;
@@ -1022,9 +1035,27 @@ export default function Dialog({
                       {['완료', '보관'].includes(w.status) ? '신청 마감' : '참가 신청'}
                     </button>
                   ))}
+                {canArchive(w, s) && (
+                  <button
+                    className="button danger"
+                    type="button"
+                    onClick={() => open({ kind: 'workspace-archive', workspaceId: w.id })}
+                  >
+                    보관
+                  </button>
+                )}
               </>
             )}
             {/* 활동 정보: 팀장은 구성원 관리, 팀원은 탈퇴 */}
+            {kind === 'workspace-edit' && canArchive(w, s) && (
+              <button
+                type="button"
+                className="button danger"
+                onClick={() => open({ kind: 'workspace-archive', workspaceId: w!.id })}
+              >
+                보관
+              </button>
+            )}
             {kind === 'workspace-edit' &&
               w &&
               (leader(w, s.userId) ? (
